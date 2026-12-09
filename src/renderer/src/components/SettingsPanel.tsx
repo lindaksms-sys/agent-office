@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Settings } from '@shared/types'
+import { DEFAULT_SEARCH_LIMIT, SEARCH_LIMITS, type Settings } from '@shared/types'
 import { useOffice } from '../store'
 
 const MODELS = [
@@ -87,6 +87,22 @@ export function SettingsPanel() {
           <option value="high">High</option>
           <option value="xhigh">Extra high</option>
         </select>
+      </section>
+
+      <section>
+        <h3>Web searches</h3>
+        <p className="muted">
+          How many web searches an agent can make in one go. Raise it if agents say they've hit their search limit.
+          More searches mean deeper research, slower answers and a higher bill, as Anthropic charges for each search.
+        </p>
+        <select value={settings.searchLimit} onChange={(e) => update({ searchLimit: Number(e.target.value) })}>
+          {SEARCH_LIMITS.map((n) => (
+            <option key={n} value={n}>
+              Up to {n} searches{n === DEFAULT_SEARCH_LIMIT ? ' (default)' : ''}
+            </option>
+          ))}
+        </select>
+        <p className="muted small">A follow-up starts with a fresh allowance, so you can always ask an agent to keep digging.</p>
       </section>
 
       <section>

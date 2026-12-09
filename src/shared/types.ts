@@ -92,7 +92,12 @@ export interface Settings {
   effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   /** When on, idle agents pick up unassigned backlog tasks that match their tags. */
   autopilot: boolean
+  /** The most web searches an agent may make in one go before it has to write up what it has. */
+  searchLimit: number
 }
+
+export const SEARCH_LIMITS = [5, 10, 20, 40] as const
+export const DEFAULT_SEARCH_LIMIT = 20
 
 export interface AppSnapshot {
   agents: AgentRuntimeState[]

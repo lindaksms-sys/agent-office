@@ -1,7 +1,7 @@
 import { app, safeStorage } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Approval, Settings, Task } from '@shared/types'
+import { DEFAULT_SEARCH_LIMIT, type Approval, type Settings, type Task } from '@shared/types'
 
 export interface PersistedState {
   tasks: Task[]
@@ -12,7 +12,8 @@ export interface PersistedState {
 export const DEFAULT_SETTINGS: PersistedState['settings'] = {
   model: 'claude-opus-5-5',
   effort: 'medium',
-  autopilot: false
+  autopilot: false,
+  searchLimit: DEFAULT_SEARCH_LIMIT
 }
 
 function dataDir(): string {

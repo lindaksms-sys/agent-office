@@ -21,7 +21,7 @@ export interface OrchestratorDeps {
     apiKey: string,
     agent: AgentDefinition,
     task: Task,
-    settings: Pick<Settings, 'model' | 'effort'>,
+    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit'>,
     cb: RunCallbacks,
     signal: AbortSignal
   ): Promise<RunResult>
@@ -250,7 +250,7 @@ export class Orchestrator {
         apiKey,
         agent,
         task,
-        { model: this.settings.model, effort: this.settings.effort },
+        { model: this.settings.model, effort: this.settings.effort, searchLimit: this.settings.searchLimit },
         {
           onStatus: (activity, status) => {
             const cur = this.runtime.get(agent.id)
