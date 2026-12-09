@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { pendingFollowUp, taskConversation } from '@shared/tasks'
-import type { AgentDefinition, Settings, Task } from '@shared/types'
+import { DEFAULT_SEARCH_LIMIT, type AgentDefinition, type Settings, type Task } from '@shared/types'
 
 /** What the runner reports back while an agent works. */
 export interface RunCallbacks {
@@ -36,6 +36,21 @@ const APPROVAL_TOOL: Anthropic.Beta.BetaTool = {
 
 const MAX_TURNS = 12
 
+/** The search limit from settings, kept to a sensible whole number. */
+export function searchBudget(limit: number | undefined): number {
+  const n = Math.round(Number(limit))
+  if (!Number.isFinite(n)) return DEFAULT_SEARCH_LIMIT
+  return Math.min(50, Math.max(1, n))
+}
+
+export function searchBudgetNote(searches: number): string {
+  return (
+    `You can make up to ${searches} web searches for this piece of work. Plan them: start with the searches that matter most ` +
+    'and make each query specific. If you run out, don\'t stop or apologise at length. Write up what you found, ' +
+    'say plainly what you couldn\'t check and suggest what to look up next, so the user can send a follow-up.'
+  )
+}
+
 /** Turn API errors into something a non-developer can act on. */
 export function friendlyError(err: unknown): Error {
   if (err instanceof Anthropic.AuthenticationError) return new Error("Your API key wasn't accepted. Check it in Settings.")
@@ -52,7 +67,7 @@ export async function runAgentTask(
   apiKey: string,
   agent: AgentDefinition,
   task: Task,
-  settings: Pick<Settings, 'model' | 'effort'>,
+  settings: Pick<Settings, 'model' | 'effort' | 'searchLimit'>,
   cb: RunCallbacks,
   signal?: AbortSignal
 ): Promise<RunResult> {
@@ -67,15 +82,19 @@ async function runInner(
   apiKey: string,
   agent: AgentDefinition,
   task: Task,
-  settings: Pick<Settings, 'model' | 'effort'>,
+  settings: Pick<Settings, 'model' | 'effort' | 'searchLimit'>,
   cb: RunCallbacks,
   signal?: AbortSignal
 ): Promise<RunResult> {
   const client = new Anthropic({ apiKey })
 
   const tools: Anthropic.Beta.BetaToolUnion[] = [APPROVAL_TOOL]
+  let system = agent.systemPrompt
   if (agent.webSearch) {
-    tools.push({ type: 'web_search_20260318', name: 'web_search', max_uses: 8 })
+    const searches = searchBudget(settings.searchLimit)
+    tools.push({ type: 'web_search_20260318', name: 'web_search', max_uses: searches })
+    // Telling the agent its budget lets it plan, so it doesn't run dry halfway through.
+    system += `\n\n${searchBudgetNote(searches)}`
   }
 
   // The brief on its own, or the whole conversation so far when this is a follow-up.
@@ -92,7 +111,7 @@ async function runInner(
       {
         model: settings.model,
         max_tokens: 64000,
-        system: agent.systemPrompt,
+        system,
         tools,
         messages,
         output_config: { effort: settings.effort },

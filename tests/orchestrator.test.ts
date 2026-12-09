@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AGENTS } from '../src/shared/agents'
 import { Orchestrator, type OrchestratorDeps } from '../src/main/orchestrator'
-import type { RunCallbacks } from '../src/main/runner'
+import { searchBudget, searchBudgetNote, type RunCallbacks } from '../src/main/runner'
 import { latestOutput, taskConversation } from '../src/shared/tasks'
 import type { Task } from '../src/shared/types'
 
@@ -21,7 +21,7 @@ function setup(opts: { autopilot?: boolean; requestApproval?: boolean; fail?: bo
   })
   const deps: OrchestratorDeps = {
     agents: AGENTS,
-    load: () => ({ tasks: [], approvals: [], settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: !!opts.autopilot } }),
+    load: () => ({ tasks: [], approvals: [], settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: !!opts.autopilot, searchLimit: 20 } }),
     save: (s) => saved.push(s),
     getApiKey: () => 'test-key',
     run,
@@ -100,7 +100,7 @@ describe('Orchestrator', () => {
       })
       const deps: OrchestratorDeps = {
         agents: AGENTS,
-        load: () => ({ tasks: [], approvals: [], settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: true } }),
+        load: () => ({ tasks: [], approvals: [], settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: true, searchLimit: 20 } }),
         save: () => {},
         getApiKey: () => 'test-key',
         run,
@@ -190,7 +190,7 @@ describe('Orchestrator', () => {
       const old = { id: 't', title: 'Old', brief: '', assignee: 'research', workedBy: 'research', tags: [], status: 'done', output: 'x', createdAt: 1, updatedAt: 1 }
       const o = new Orchestrator({
         agents: AGENTS,
-        load: () => ({ tasks: [old as unknown as Task], approvals: [], settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: false } }),
+        load: () => ({ tasks: [old as unknown as Task], approvals: [], settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: false, searchLimit: 20 } }),
         save: () => {},
         getApiKey: () => null,
         run: vi.fn(),
@@ -198,5 +198,29 @@ describe('Orchestrator', () => {
       })
       expect(o.snapshot().tasks[0].followUps).toEqual([])
     })
+  })
+
+  it('passes the search limit from settings to the run', () => {
+    const { o, run } = setup()
+    o.updateSettings({ searchLimit: 40 })
+    o.createTask({ title: 'Dig deep', brief: '', assignee: 'research', tags: [] })
+    expect(run.mock.calls[0][3]).toMatchObject({ searchLimit: 40 })
+  })
+})
+
+describe('search budget', () => {
+  it('keeps the limit to a sensible whole number', () => {
+    expect(searchBudget(20)).toBe(20)
+    expect(searchBudget(7.6)).toBe(8)
+    expect(searchBudget(0)).toBe(1)
+    expect(searchBudget(500)).toBe(50)
+    // Settings saved before the limit existed have no value.
+    expect(searchBudget(undefined)).toBe(20)
+    expect(searchBudget(Number.NaN)).toBe(20)
+  })
+
+  it('tells the agent its budget and what to do when it runs out', () => {
+    expect(searchBudgetNote(10)).toContain('up to 10 web searches')
+    expect(searchBudgetNote(10)).toContain("couldn't check")
   })
 })
