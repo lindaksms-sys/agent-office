@@ -23,9 +23,10 @@ Every agent runs on [Claude](https://www.anthropic.com/claude) using your own An
 - **Meeting room board.** The big screen in the meeting room shows the same task board, live. Press **Meeting room board** or click the screen to walk the camera over to it.
 - **Follow-ups.** When an agent has finished, reply to their work from their panel or from the task card: ask for changes, more detail or a next step. It goes back to the same agent, who sees the brief, what they wrote and every earlier follow-up.
 - **Autopilot.** Turn it on and free agents pick up unassigned tasks that match their skills (based on tags).
+- **Leads.** The lead generation agent fills a list of potential customers that you can review, export and hand to the outreach agent.
 - **Approvals.** If an agent drafts something meant for the outside world (a post, an email, a message), it lands in Approvals first. Nothing goes out until you say yes.
 
-## Meet the team (v1)
+## Meet the team
 
 | Agent | Role | What they're good at | Tags for autopilot |
 | --- | --- | --- | --- |
@@ -33,8 +34,22 @@ Every agent runs on [Claude](https://www.anthropic.com/claude) using your own An
 | Rex | Idea Roaster | Stress-tests ideas honestly before anyone agrees, with a verdict and a cheap test | `idea`, `roast`, `review` |
 | Ivy | ICP Profile Drafter | Drafts 2 or 3 ideal customer profiles with pains, triggers and qualifying questions | `icp`, `customer`, `persona` |
 | Pip | Personal Assistant | Drafts emails, plans your week and turns messy to-dos into next steps | `admin`, `email`, `plan`, `assistant` |
+| Mia | Marketing | Plans campaigns and content calendars and writes blog posts | `marketing`, `campaign`, `content`, `blog` |
+| Sol | Social Media | Writes posts for LinkedIn, Facebook Pages and Instagram, each in its own style | `social`, `linkedin`, `facebook`, `instagram`, `post` |
+| Ola | Outreach | Writes short, personal first emails to the people on your leads list | `outreach`, `cold-email`, `follow-up` |
+| Leo | Lead Generation | Finds real businesses that match your ideal customer and adds them to your leads list | `leads`, `lead`, `prospect`, `prospecting` |
 
-More are on the way: marketing, social media, outreach, lead generation and lead qualifying.
+Lead qualifying is on the way.
+
+### Leads
+
+Give Leo a task that says who your ideal customer is (or ask Ivy to draft the profile first) and he searches public pages for businesses that fit. Each one lands in the **Leads** tab with why it fits, where he found it and any contact details published for business use. He never guesses an email address and doesn't copy data from LinkedIn or other sites that forbid it.
+
+![The Leads tab](docs/leads.png)
+
+From the Leads tab you can mark a lead as contacted, replied or not a fit, save the list as a spreadsheet, and ask Ola to write a first email to every new lead. Her emails wait in Approvals like everything else.
+
+You're responsible for how you contact people. Check the rules on unsolicited business email where you and your leads are, such as GDPR and PECR in the UK and EU and CAN-SPAM in the US.
 
 ## Getting started
 
@@ -83,7 +98,7 @@ src/
 - Calls to Claude happen in Electron's main process, so your API key never reaches the window's web page.
 - Agents use **Claude Opus 5.5** by default at medium effort. You can switch to Sonnet 5.5 or Haiku 5.5 and change the effort in Settings.
 - Research, Idea Roaster and ICP Drafter can use Claude's built-in web search. Web search is billed by Anthropic per search on top of tokens.
-- Agents can't send anything themselves. When they want to, they call a `request_approval` tool and the item waits in Approvals. In this first version, approving copies the text to your clipboard so you can paste it where it needs to go. Direct posting will come with the social media and outreach agents and will still wait for your OK.
+- Agents can't send anything themselves. When they want to, they call a `request_approval` tool and the item waits in Approvals. In this first version, approving copies the text to your clipboard so you can paste it where it needs to go. Sending straight from your own accounts is being built and will still wait for your OK.
 - If a request is declined by Claude's safety checks, the API retries it on a suitable fallback model automatically.
 
 ## Adding an agent
@@ -92,19 +107,20 @@ Adding a new agent is one entry in [`src/shared/agents.ts`](src/shared/agents.ts
 
 ```ts
 {
-  id: 'outreach',
-  name: 'Otto',
-  role: 'Outreach',
-  tagline: 'Writes personal first-touch messages',
+  id: 'qualifier',
+  name: 'Quin',
+  role: 'Lead Qualifying',
+  tagline: 'Scores leads against your ideal customer',
   colour: '#f5c451',
-  desk: 4,              // there are two spare cubicles ready
+  desk: 8,              // the next free desk number
   webSearch: true,
-  autopilotTags: ['outreach', 'prospect'],
-  systemPrompt: `${HOUSE_RULES}\n\nYou're Otto, the Outreach agent...`
+  leads: 'read',        // optional: 'read' to see the leads list, 'write' to add to it too
+  autopilotTags: ['qualify', 'score'],
+  systemPrompt: `${HOUSE_RULES}\n\nYou're Quin, the Lead Qualifying agent...`
 }
 ```
 
-They'll get a cubicle, a spot in the break room, a place in the roster and access to the task board automatically.
+They'll get a place in the roster and access to the task board automatically. All eight cubicles and break room seats are taken, so a ninth agent also needs a desk in `DESKS` and a seat in `LOUNGE_SPOTS` in [`layout.ts`](src/renderer/src/scene/layout.ts). The tests tell you if either is missing.
 
 ## Development
 

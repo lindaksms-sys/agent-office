@@ -1,11 +1,12 @@
 import { app, safeStorage } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { DEFAULT_SEARCH_LIMIT, type Approval, type Settings, type Task } from '@shared/types'
+import { DEFAULT_SEARCH_LIMIT, type Approval, type Lead, type Settings, type Task } from '@shared/types'
 
 export interface PersistedState {
   tasks: Task[]
   approvals: Approval[]
+  leads: Lead[]
   settings: Omit<Settings, 'hasApiKey'>
 }
 
@@ -31,10 +32,11 @@ export function loadState(): PersistedState {
     return {
       tasks: raw.tasks ?? [],
       approvals: raw.approvals ?? [],
+      leads: raw.leads ?? [],
       settings: { ...DEFAULT_SETTINGS, ...(raw.settings ?? {}) }
     }
   } catch {
-    return { tasks: [], approvals: [], settings: { ...DEFAULT_SETTINGS } }
+    return { tasks: [], approvals: [], leads: [], settings: { ...DEFAULT_SETTINGS } }
   }
 }
 

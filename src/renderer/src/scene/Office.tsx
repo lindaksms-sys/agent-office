@@ -34,6 +34,8 @@ const C = {
   accent: '#d97757'
 }
 
+const BEAN_BAG_COLOURS = [C.accent, '#4f8cff', '#2ec27e', '#f5c211']
+
 const HALF_W = ROOM.width / 2
 const HALF_D = ROOM.depth / 2
 
@@ -266,7 +268,7 @@ function BreakRoom() {
       {LOUNGE.beanBags.map(([x, z], i) => (
         <mesh key={i} position={[x, 0.25, z]} scale={[1, 0.6, 1]} castShadow>
           <sphereGeometry args={[0.5, 20, 16]} />
-          <meshStandardMaterial color={i === 0 ? C.accent : '#4f8cff'} roughness={1} />
+          <meshStandardMaterial color={BEAN_BAG_COLOURS[i % BEAN_BAG_COLOURS.length]} roughness={1} />
         </mesh>
       ))}
       {/* kitchenette along the side wall */}

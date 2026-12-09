@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { AGENTS } from '@shared/agents'
 import { Approvals } from './components/Approvals'
 import { AgentPanel } from './components/AgentPanel'
+import { Leads } from './components/Leads'
 import { ApiKeyForm, SettingsPanel } from './components/SettingsPanel'
 import { TaskBoard } from './components/TaskBoard'
 import { OfficeScene } from './scene/OfficeScene'
@@ -23,6 +24,7 @@ export default function App() {
 
   const pending = snap?.approvals.filter((a) => a.status === 'pending').length ?? 0
   const busy = snap?.agents.filter((a) => a.taskId).length ?? 0
+  const newLeads = snap?.leads.filter((l) => l.status === 'new').length ?? 0
 
   return (
     <div className="app">
@@ -78,6 +80,9 @@ export default function App() {
           <button className={tab === 'board' ? 'active' : ''} onClick={() => setTab('board')}>
             Task board
           </button>
+          <button className={tab === 'leads' ? 'active' : ''} onClick={() => setTab('leads')}>
+            Leads {newLeads > 0 && <span className="badge quiet">{newLeads}</span>}
+          </button>
           <button className={tab === 'approvals' ? 'active' : ''} onClick={() => setTab('approvals')}>
             Approvals {pending > 0 && <span className="badge">{pending}</span>}
           </button>
@@ -87,6 +92,7 @@ export default function App() {
         </nav>
         <div className="tab-body">
           {tab === 'board' && <TaskBoard />}
+          {tab === 'leads' && <Leads />}
           {tab === 'approvals' && <Approvals />}
           {tab === 'settings' && <SettingsPanel />}
         </div>

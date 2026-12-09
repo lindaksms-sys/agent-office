@@ -1,21 +1,33 @@
 import { randomUUID } from 'node:crypto'
 import { matchAgentForTags } from '@shared/agents'
+import { sameLead } from '@shared/leads'
 import { canFollowUp, pendingFollowUp } from '@shared/tasks'
 import type {
   AgentDefinition,
   AgentRuntimeState,
   AppSnapshot,
   Approval,
+  Lead,
+  LeadStatus,
   NewTaskInput,
   Settings,
   Task
 } from '@shared/types'
 import type { RunCallbacks, RunResult } from './runner'
 
+/** Everything that's kept between runs of the app. */
+export interface OfficeState {
+  tasks: Task[]
+  approvals: Approval[]
+  /** Missing in files saved before the leads list existed. */
+  leads?: Lead[]
+  settings: Omit<Settings, 'hasApiKey'>
+}
+
 export interface OrchestratorDeps {
   agents: AgentDefinition[]
-  load(): { tasks: Task[]; approvals: Approval[]; settings: Omit<Settings, 'hasApiKey'> }
-  save(state: { tasks: Task[]; approvals: Approval[]; settings: Omit<Settings, 'hasApiKey'> }): void
+  load(): OfficeState
+  save(state: OfficeState): void
   getApiKey(): string | null
   run(
     apiKey: string,
@@ -38,6 +50,7 @@ const LOG_LIMIT = 40
 export class Orchestrator {
   private tasks: Task[]
   private approvals: Approval[]
+  private leads: Lead[]
   private settings: Omit<Settings, 'hasApiKey'>
   private runtime = new Map<string, AgentRuntimeState>()
   private running = new Map<string, AbortController>()
@@ -53,6 +66,7 @@ export class Orchestrator {
         t.status === 'in-progress' ? { ...t, status: 'backlog', workedBy: pendingFollowUp(t) ? t.workedBy : null } : t
       )
     this.approvals = state.approvals
+    this.leads = state.leads ?? []
     this.settings = state.settings
     for (const a of deps.agents) {
       this.runtime.set(a.id, { id: a.id, activity: 'resting', taskId: null, status: 'Having a coffee', liveOutput: '', log: [] })
@@ -68,12 +82,13 @@ export class Orchestrator {
       agents: [...this.runtime.values()].map((r) => ({ ...r, log: [...r.log] })),
       tasks: this.tasks.map((t) => ({ ...t })),
       approvals: this.approvals.map((a) => ({ ...a })),
+      leads: this.leads.map((l) => ({ ...l })),
       settings: { ...this.settings, hasApiKey: !!this.deps.getApiKey() }
     }
   }
 
   private persist(): void {
-    this.deps.save({ tasks: this.tasks, approvals: this.approvals, settings: this.settings })
+    this.deps.save({ tasks: this.tasks, approvals: this.approvals, leads: this.leads, settings: this.settings })
   }
 
   /** Batches updates so streaming text doesn't flood the renderer. */
@@ -186,6 +201,19 @@ export class Orchestrator {
     this.emit(true)
   }
 
+  setLeadStatus(id: string, status: LeadStatus): void {
+    if (!this.leads.some((l) => l.id === id)) return
+    this.leads = this.leads.map((l) => (l.id === id ? { ...l, status } : l))
+    this.persist()
+    this.emit(true)
+  }
+
+  deleteLead(id: string): void {
+    this.leads = this.leads.filter((l) => l.id !== id)
+    this.persist()
+    this.emit(true)
+  }
+
   updateSettings(patch: Partial<Omit<Settings, 'hasApiKey'>>): void {
     this.settings = { ...this.settings, ...patch }
     this.persist()
@@ -277,7 +305,24 @@ export class Orchestrator {
             this.persist()
             this.emit(true)
             return approval.id
-          }
+          },
+          onSaveLead: (found) => {
+            if (this.leads.some((l) => sameLead(l, found))) return { saved: false, total: this.leads.length }
+            const lead: Lead = {
+              id: randomUUID(),
+              ...found,
+              status: 'new',
+              foundBy: agent.id,
+              taskId: task.id,
+              createdAt: this.now()
+            }
+            this.leads = [...this.leads, lead]
+            this.setAgent(agent.id, {}, `Added ${found.name || found.company} to the leads list`)
+            this.persist()
+            this.emit(true)
+            return { saved: true, total: this.leads.length }
+          },
+          getLeads: () => this.leads.map((l) => ({ ...l }))
         },
         controller.signal
       )

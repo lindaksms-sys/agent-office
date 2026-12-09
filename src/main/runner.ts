@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { cleanLead, leadsForAgent } from '@shared/leads'
 import { pendingFollowUp, taskConversation } from '@shared/tasks'
-import { DEFAULT_SEARCH_LIMIT, type AgentDefinition, type Settings, type Task } from '@shared/types'
+import { DEFAULT_SEARCH_LIMIT, type AgentDefinition, type Lead, type NewLead, type Settings, type Task } from '@shared/types'
 
 /** What the runner reports back while an agent works. */
 export interface RunCallbacks {
@@ -8,6 +9,10 @@ export interface RunCallbacks {
   onText(delta: string): void
   /** Called when the agent wants something sent. Returns the approval id. */
   onApprovalRequest(req: { channel: string; destination: string; content: string; reason: string }): string
+  /** Called when the agent has found a lead. Says whether it was added or was already on the list. */
+  onSaveLead(lead: NewLead): { saved: boolean; total: number }
+  /** The leads list as it stands. */
+  getLeads(): Lead[]
 }
 
 export interface RunResult {
@@ -26,7 +31,7 @@ const APPROVAL_TOOL: Anthropic.Beta.BetaTool = {
     additionalProperties: false,
     required: ['channel', 'destination', 'content', 'reason'],
     properties: {
-      channel: { type: 'string', description: 'Where it goes, e.g. "LinkedIn post", "Email", "X post".' },
+      channel: { type: 'string', description: 'Where it goes, e.g. "LinkedIn post", "Facebook post", "Email", "Blog post".' },
       destination: { type: 'string', description: 'Recipient or place, e.g. an email address or "Company LinkedIn page".' },
       content: { type: 'string', description: 'The exact text to send.' },
       reason: { type: 'string', description: 'One line on why this should be sent.' }
@@ -34,7 +39,39 @@ const APPROVAL_TOOL: Anthropic.Beta.BetaTool = {
   }
 }
 
-const MAX_TURNS = 12
+const text = (description: string) => ({ type: 'string' as const, description })
+
+const SAVE_LEAD_TOOL: Anthropic.Beta.BetaTool = {
+  name: 'save_lead',
+  description:
+    "Add one potential customer to the user's leads list. Call it once per lead, as soon as you've checked the lead is real. " +
+    'Use an empty string for anything you could not find. Never guess an email address.',
+  strict: true,
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name', 'company', 'role', 'email', 'website', 'source', 'fit'],
+    properties: {
+      name: text("The person's name, or an empty string if you only know the business."),
+      company: text('The business name.'),
+      role: text('Their job, e.g. "Founder".'),
+      email: text('An email address published for business contact, or an empty string.'),
+      website: text("The business's website."),
+      source: text('The web address of the page where you found this lead.'),
+      fit: text('One or two sentences on why they match the ideal customer.')
+    }
+  }
+}
+
+const LIST_LEADS_TOOL: Anthropic.Beta.BetaTool = {
+  name: 'list_leads',
+  description: "Read the user's leads list: everyone found so far, with contact details, why they fit and their status.",
+  strict: true,
+  input_schema: { type: 'object', additionalProperties: false, required: [], properties: {} }
+}
+
+/** A cap on back-and-forth with Claude in one run, so a confused agent can't loop forever. */
+const MAX_TURNS = 24
 
 /** The search limit from settings, kept to a sensible whole number. */
 export function searchBudget(limit: number | undefined): number {
@@ -89,6 +126,8 @@ async function runInner(
   const client = new Anthropic({ apiKey })
 
   const tools: Anthropic.Beta.BetaToolUnion[] = [APPROVAL_TOOL]
+  if (agent.leads) tools.push(LIST_LEADS_TOOL)
+  if (agent.leads === 'write') tools.push(SAVE_LEAD_TOOL)
   let system = agent.systemPrompt
   if (agent.webSearch) {
     const searches = searchBudget(settings.searchLimit)
@@ -131,6 +170,10 @@ async function runInner(
           cb.onStatus('writing', 'Writing')
         } else if (block.type === 'tool_use' && block.name === 'request_approval') {
           cb.onStatus('writing', 'Preparing something for your approval')
+        } else if (block.type === 'tool_use' && block.name === 'save_lead') {
+          cb.onStatus('writing', 'Adding a lead to the list')
+        } else if (block.type === 'tool_use' && block.name === 'list_leads') {
+          cb.onStatus('thinking', 'Checking the leads list')
         }
       }
     })
@@ -157,10 +200,25 @@ async function runInner(
 
     {
       const results: Anthropic.Beta.BetaToolResultBlockParam[] = toolUses.map((use) => {
+        const input = use.input as Record<string, unknown>
+        if (use.name === 'list_leads' && agent.leads) {
+          return { type: 'tool_result', tool_use_id: use.id, content: leadsForAgent(cb.getLeads()) }
+        }
+        if (use.name === 'save_lead' && agent.leads === 'write') {
+          const lead = cleanLead(input)
+          if (typeof lead === 'string') return { type: 'tool_result', tool_use_id: use.id, is_error: true, content: lead }
+          const { saved, total } = cb.onSaveLead(lead)
+          return {
+            type: 'tool_result',
+            tool_use_id: use.id,
+            content: saved
+              ? `Saved. The list now has ${total} leads.`
+              : 'Already on the list, so nothing was added. Look for someone new.'
+          }
+        }
         if (use.name !== 'request_approval') {
           return { type: 'tool_result', tool_use_id: use.id, is_error: true, content: `Unknown tool ${use.name}` }
         }
-        const input = use.input as Record<string, unknown>
         const fields = ['channel', 'destination', 'content', 'reason'] as const
         if (!fields.every((f) => typeof input[f] === 'string')) {
           return { type: 'tool_result', tool_use_id: use.id, is_error: true, content: 'Invalid input: all fields must be strings.' }

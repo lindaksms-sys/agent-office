@@ -1,8 +1,10 @@
-import { app, BrowserWindow, clipboard, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { AGENTS } from '@shared/agents'
-import type { NewTaskInput, Settings } from '@shared/types'
+import { LEAD_STATUSES, leadsCsv } from '@shared/leads'
+import type { LeadStatus, NewTaskInput, Settings } from '@shared/types'
 import { runDemoTask } from './demo'
 import { Orchestrator } from './orchestrator'
 import { runAgentTask } from './runner'
@@ -62,6 +64,22 @@ app.whenReady().then(async () => {
   ipcMain.handle('office:retry-task', (_e, id: string) => orchestrator.retryTask(id))
   ipcMain.handle('office:follow-up-task', (_e, id: string, text: string) => orchestrator.followUpTask(id, String(text)))
   ipcMain.handle('office:decide-approval', (_e, id: string, approve: boolean) => orchestrator.decideApproval(id, approve))
+  ipcMain.handle('office:set-lead-status', (_e, id: string, status: LeadStatus) => {
+    if (LEAD_STATUSES.some((s) => s.value === status)) orchestrator.setLeadStatus(id, status)
+  })
+  ipcMain.handle('office:delete-lead', (_e, id: string) => orchestrator.deleteLead(id))
+  ipcMain.handle('office:export-leads', async () => {
+    const options = {
+      title: 'Save your leads',
+      defaultPath: join(app.getPath('documents'), 'agent-office-leads.csv'),
+      filters: [{ name: 'Spreadsheet (CSV)', extensions: ['csv'] }]
+    }
+    const { canceled, filePath } = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
+    if (canceled || !filePath) return null
+    // The byte order mark makes Excel read accented names correctly.
+    writeFileSync(filePath, '\uFEFF' + leadsCsv(orchestrator.snapshot().leads), 'utf8')
+    return filePath
+  })
   ipcMain.handle('office:update-settings', (_e, patch: Partial<Omit<Settings, 'hasApiKey'>>) =>
     orchestrator.updateSettings(patch)
   )

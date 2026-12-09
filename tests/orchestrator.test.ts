@@ -3,15 +3,16 @@ import { AGENTS } from '../src/shared/agents'
 import { Orchestrator, type OrchestratorDeps } from '../src/main/orchestrator'
 import { searchBudget, searchBudgetNote, type RunCallbacks } from '../src/main/runner'
 import { latestOutput, taskConversation } from '../src/shared/tasks'
-import type { Task } from '../src/shared/types'
+import type { NewLead, Task } from '../src/shared/types'
 
-function setup(opts: { autopilot?: boolean; requestApproval?: boolean; fail?: boolean } = {}) {
+function setup(opts: { autopilot?: boolean; requestApproval?: boolean; fail?: boolean; leads?: NewLead[] } = {}) {
   const saved: unknown[] = []
   let release!: () => void
   const gate = new Promise<void>((r) => (release = r))
   const run = vi.fn(async (_k: string, _a: unknown, _t: unknown, _s: unknown, cb: RunCallbacks) => {
     cb.onStatus('writing', 'Writing')
     cb.onText('Hello')
+    for (const lead of opts.leads ?? []) cb.onSaveLead(lead)
     if (opts.requestApproval) {
       cb.onApprovalRequest({ channel: 'LinkedIn post', destination: 'Feed', content: 'Post', reason: 'Launch' })
     }
@@ -222,5 +223,55 @@ describe('search budget', () => {
   it('tells the agent its budget and what to do when it runs out', () => {
     expect(searchBudgetNote(10)).toContain('up to 10 web searches')
     expect(searchBudgetNote(10)).toContain("couldn't check")
+  })
+})
+
+describe('leads', () => {
+  const lead = (over: Partial<NewLead> = {}): NewLead => ({
+    name: 'Sam Baker',
+    company: 'Baker & Co',
+    role: 'Owner',
+    email: 'sam@bakerco.example',
+    website: 'https://bakerco.example',
+    source: 'https://bakerco.example/about',
+    fit: 'Small bakery in the right area.',
+    ...over
+  })
+
+  it('adds what an agent finds to the leads list and saves it', async () => {
+    const { o, release, saved } = setup({ leads: [lead()] })
+    const task = o.createTask({ title: 'Find bakeries', brief: '', assignee: 'leadgen', tags: [] })
+    release()
+    await flush()
+    const leads = o.snapshot().leads
+    expect(leads).toHaveLength(1)
+    expect(leads[0]).toMatchObject({ name: 'Sam Baker', status: 'new', foundBy: 'leadgen', taskId: task.id })
+    expect((saved[saved.length - 1] as { leads: unknown[] }).leads).toHaveLength(1)
+  })
+
+  it("doesn't add the same lead twice", async () => {
+    const { o, release } = setup({
+      leads: [lead(), lead({ name: 'S. Baker', email: 'SAM@bakerco.example' }), lead({ name: 'Jo Miller', email: '' }), lead({ name: 'jo  miller', email: '' })]
+    })
+    o.createTask({ title: 'Find bakeries', brief: '', assignee: 'leadgen', tags: [] })
+    release()
+    await flush()
+    expect(o.snapshot().leads.map((l) => l.name)).toEqual(['Sam Baker', 'Jo Miller'])
+  })
+
+  it('lets the user change a lead\'s status and remove it', async () => {
+    const { o, release } = setup({ leads: [lead()] })
+    o.createTask({ title: 'Find bakeries', brief: '', assignee: 'leadgen', tags: [] })
+    release()
+    await flush()
+    const id = o.snapshot().leads[0].id
+    o.setLeadStatus(id, 'contacted')
+    expect(o.snapshot().leads[0].status).toBe('contacted')
+    o.deleteLead(id)
+    expect(o.snapshot().leads).toEqual([])
+  })
+
+  it('starts with an empty list when the saved file is from before leads existed', () => {
+    expect(setup().o.snapshot().leads).toEqual([])
   })
 })
