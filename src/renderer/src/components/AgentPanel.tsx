@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { getAgent } from '@shared/agents'
 import { useOffice } from '../store'
+import { FollowUpForm, TaskThread } from './FollowUp'
 import { Output } from './Output'
 
 const ACTIVITY_LABEL: Record<string, string> = {
@@ -26,10 +27,13 @@ export function AgentPanel() {
   const state = snap?.agents.find((a) => a.id === id)
   const task = snap?.tasks.find((t) => t.id === state?.taskId)
   const pending = snap?.approvals.filter((a) => a.agentId === id && a.status === 'pending') ?? []
-  const recent = snap?.tasks
-    .filter((t) => t.workedBy === id && t.status !== 'in-progress')
+  // What this agent has finished, newest first. Tasks queued for a follow-up count too.
+  const recent = (snap?.tasks ?? [])
+    .filter((t) => t.workedBy === id && t.status !== 'in-progress' && (t.output || t.error))
     .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, 3)
+    .slice(0, 4)
+  const last = recent[0]
+  const earlier = recent.slice(1)
 
   useEffect(() => {
     if (outRef.current) outRef.current.scrollTop = outRef.current.scrollHeight
@@ -98,11 +102,25 @@ export function AgentPanel() {
         </ul>
       </section>
 
-      {!task && recent && recent.length > 0 && (
+      {!task && last && (
+        <section className="last-result">
+          <div className="label">Latest work</div>
+          <div className="current-task">
+            <div className="title">
+              {last.title} <span className={`pill ${last.status}`}>{last.status.replace('-', ' ')}</span>
+            </div>
+            {last.error && <p className="error">{last.error}</p>}
+            <TaskThread task={last} />
+            <FollowUpForm task={last} />
+          </div>
+        </section>
+      )}
+
+      {!task && earlier.length > 0 && (
         <section>
-          <div className="label">Recent work</div>
+          <div className="label">Earlier work</div>
           <ul className="log">
-            {recent.map((t) => (
+            {earlier.map((t) => (
               <li key={t.id}>
                 {t.title} <span className={`pill ${t.status}`}>{t.status.replace('-', ' ')}</span>
               </li>

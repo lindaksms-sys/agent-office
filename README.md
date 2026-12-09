@@ -18,6 +18,7 @@ Every agent runs on [Claude](https://www.anthropic.com/claude) using your own An
 - **See them typing.** Click an agent and press **Zoom in** (or scroll to zoom) to watch over their shoulder: hands on the keyboard, keys lighting up and text filling the screen while they write. The camera follows the agent you've picked, and **Whole office** takes you back out.
 - **Click any agent** to see what they're doing right now: their current task, live output as it's written, and a log of what they've done.
 - **Task board.** Add a task, give it a brief and either assign it to someone or leave it for autopilot.
+- **Follow-ups.** When an agent has finished, reply to their work from their panel or from the task card: ask for changes, more detail or a next step. It goes back to the same agent, who sees the brief, what they wrote and every earlier follow-up.
 - **Autopilot.** Turn it on and free agents pick up unassigned tasks that match their skills (based on tags).
 - **Approvals.** If an agent drafts something meant for the outside world (a post, an email, a message), it lands in Approvals first. Nothing goes out until you say yes.
 

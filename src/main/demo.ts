@@ -1,3 +1,4 @@
+import { pendingFollowUp } from '@shared/tasks'
 import type { AgentDefinition, Task } from '@shared/types'
 import type { RunCallbacks, RunResult } from './runner'
 
@@ -23,17 +24,21 @@ export async function runDemoTask(
   cb: RunCallbacks,
   signal?: AbortSignal
 ): Promise<RunResult> {
-  cb.onStatus('thinking', 'Reading the brief')
+  const followUp = pendingFollowUp(task)
+  cb.onStatus('thinking', followUp ? 'Reading your follow-up' : 'Reading the brief')
   await wait(2500, signal)
   if (agent.webSearch) {
     cb.onStatus('researching', 'Searching the web')
     await wait(3000, signal)
   }
   cb.onStatus('writing', 'Writing')
-  const text =
-    `# Demo output for "${task.title}"\n\n` +
-    `This is canned text from demo mode. ${agent.name} isn't calling Claude, so nothing here is real work. ` +
-    `Add your API key and restart without AGENT_OFFICE_DEMO to put the team to work properly.\n`
+  const text = followUp
+    ? `# Demo reply to your follow-up\n\n` +
+      `You asked: "${followUp.ask}". This is canned text from demo mode, so ${agent.name} hasn't really reworked ` +
+      `"${task.title}". With an API key, the agent sees the brief, its earlier work and your follow-up.\n`
+    : `# Demo output for "${task.title}"\n\n` +
+      `This is canned text from demo mode. ${agent.name} isn't calling Claude, so nothing here is real work. ` +
+      `Add your API key and restart without AGENT_OFFICE_DEMO to put the team to work properly.\n`
   let output = ''
   for (const word of text.split(/(?<= )/)) {
     output += word
@@ -41,7 +46,7 @@ export async function runDemoTask(
     await wait(90, signal)
   }
   let approvalsRequested = 0
-  if (agent.id === 'assistant') {
+  if (agent.id === 'assistant' && !followUp) {
     cb.onApprovalRequest({
       channel: 'Email',
       destination: 'demo@example.com',

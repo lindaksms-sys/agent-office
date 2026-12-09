@@ -11,6 +11,7 @@ const api: OfficeApi = {
   createTask: (input) => ipcRenderer.invoke('office:create-task', input),
   deleteTask: (id) => ipcRenderer.invoke('office:delete-task', id),
   retryTask: (id) => ipcRenderer.invoke('office:retry-task', id),
+  followUpTask: (id, text) => ipcRenderer.invoke('office:follow-up-task', id, text),
   decideApproval: (id, approve) => ipcRenderer.invoke('office:decide-approval', id, approve),
   setApiKey: (key) => ipcRenderer.invoke('office:set-api-key', key),
   clearApiKey: () => ipcRenderer.invoke('office:clear-api-key'),

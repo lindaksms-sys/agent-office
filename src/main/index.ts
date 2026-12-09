@@ -60,6 +60,7 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('office:delete-task', (_e, id: string) => orchestrator.deleteTask(id))
   ipcMain.handle('office:retry-task', (_e, id: string) => orchestrator.retryTask(id))
+  ipcMain.handle('office:follow-up-task', (_e, id: string, text: string) => orchestrator.followUpTask(id, String(text)))
   ipcMain.handle('office:decide-approval', (_e, id: string, approve: boolean) => orchestrator.decideApproval(id, approve))
   ipcMain.handle('office:update-settings', (_e, patch: Partial<Omit<Settings, 'hasApiKey'>>) =>
     orchestrator.updateSettings(patch)

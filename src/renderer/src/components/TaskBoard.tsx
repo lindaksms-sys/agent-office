@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { AGENTS, getAgent } from '@shared/agents'
+import { latestOutput, pendingFollowUp } from '@shared/tasks'
 import type { Task, TaskStatus } from '@shared/types'
 import { EMPTY_TASKS, useOffice } from '../store'
-import { Output } from './Output'
+import { FollowUpForm, TaskThread } from './FollowUp'
 
 const COLUMNS: { status: TaskStatus[]; title: string }[] = [
   { status: ['backlog'], title: 'To do' },
@@ -62,14 +63,17 @@ function NewTaskForm() {
 function TaskCard({ task }: { task: Task }) {
   const [open, setOpen] = useState(false)
   const agent = getAgent(task.workedBy ?? task.assignee ?? '')
+  const latest = latestOutput(task)
+  const waiting = pendingFollowUp(task)
   return (
     <div className={`task-card ${task.status}`} style={{ borderLeftColor: agent?.colour ?? '#555' }}>
       <button className="task-head" onClick={() => setOpen(!open)}>
         <span className="title">{task.title}</span>
         <span className="muted small">{agent ? agent.name : 'Unassigned'}</span>
       </button>
-      {task.tags.length > 0 && (
+      {(task.tags.length > 0 || waiting) && (
         <div className="tags">
+          {waiting && <span className="tag follow">follow-up</span>}
           {task.tags.map((t) => (
             <span key={t} className="tag">
               {t}
@@ -81,13 +85,14 @@ function TaskCard({ task }: { task: Task }) {
         <div className="task-body">
           {task.brief && <p className="muted">{task.brief}</p>}
           {task.error && <p className="error">{task.error}</p>}
-          {task.output && (
-            <div className="output small">
-              <Output text={task.output} />
-            </div>
-          )}
+          <TaskThread task={task} />
+          <FollowUpForm task={task} />
           <div className="row">
-            {task.output && <button onClick={() => window.office.copyText(task.output)}>Copy output</button>}
+            {latest && (
+              <button onClick={() => window.office.copyText(latest)}>
+                {task.followUps.some((f) => f.reply) ? 'Copy latest reply' : 'Copy output'}
+              </button>
+            )}
             {task.status === 'failed' && <button onClick={() => window.office.retryTask(task.id)}>Try again</button>}
             <button className="ghost danger" onClick={() => window.office.deleteTask(task.id)}>
               Delete
