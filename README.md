@@ -1,14 +1,16 @@
 # Agent Office
 
-An open-source desktop app for Windows and Mac where a team of AI agents works in a 3D office. Give them tasks on the board and watch them walk to their desks, research, write and report back. When there's nothing to do, they head to the break room for a coffee.
+An open-source desktop app for Windows and Mac where a team of AI agents works in a 3D office with glass walls, cubicles and a meeting room. Give them tasks on the board and watch them walk to their desks, research, write and report back. When there's nothing to do, they head to the break room for a coffee.
 
 Every agent runs on [Claude](https://www.anthropic.com/claude) using your own Anthropic API key. Nothing gets posted, sent or published without your OK.
 
 ![Agent Office](docs/screenshot.png)
 
+![Agents leaving their cubicles for the break room](docs/closeup.png)
+
 ## What it does
 
-- **A live 3D office.** Agents sit at their desks when they're working and relax in the break room when they're not. Monitors light up while they work.
+- **A live 3D office.** Agents sit in their cubicles when they're working and relax in the glass-walled break room when they're not. Monitors and desk lamps light up while they work. Drag to look around and scroll to zoom.
 - **Click any agent** to see what they're doing right now: their current task, live output as it's written, and a log of what they've done.
 - **Task board.** Add a task, give it a brief and either assign it to someone or leave it for autopilot.
 - **Autopilot.** Turn it on and free agents pick up unassigned tasks that match their skills (based on tags).
@@ -64,7 +66,9 @@ src/
   main/orchestrator.ts  task board, approvals and who's doing what
   main/runner.ts        talks to Claude (streaming, web search, approval requests)
   main/store.ts         saves tasks locally and keeps your key encrypted
+  main/demo.ts          canned stand-in for Claude, used by demo mode
   renderer/             the React app and the 3D office (React Three Fiber)
+  renderer/src/scene/layout.ts  the floor plan: walls, doors, seats and walking routes
 ```
 
 - Calls to Claude happen in Electron's main process, so your API key never reaches the window's web page.
@@ -84,14 +88,14 @@ Adding a new agent is one entry in [`src/shared/agents.ts`](src/shared/agents.ts
   role: 'Outreach',
   tagline: 'Writes personal first-touch messages',
   colour: '#f5c451',
-  desk: 4,              // there are spare desks ready
+  desk: 4,              // there are two spare cubicles ready
   webSearch: true,
   autopilotTags: ['outreach', 'prospect'],
   systemPrompt: `${HOUSE_RULES}\n\nYou're Otto, the Outreach agent...`
 }
 ```
 
-They'll get a desk, a spot in the break room, a place in the roster and access to the task board automatically.
+They'll get a cubicle, a spot in the break room, a place in the roster and access to the task board automatically.
 
 ## Development
 
@@ -100,6 +104,19 @@ npm run typecheck
 npm test
 npm run build
 ```
+
+### Demo mode
+
+To work on the 3D scene without an API key or any cost, start the app with `AGENT_OFFICE_DEMO=1`. Agents then walk, type and raise approvals using canned text instead of calling Claude. The output isn't real work.
+
+```bash
+AGENT_OFFICE_DEMO=1 npm run dev                 # macOS and Linux
+$env:AGENT_OFFICE_DEMO=1; npm run dev           # Windows PowerShell
+```
+
+### Changing the office
+
+The floor plan lives in `src/renderer/src/scene/layout.ts`. Walls, doors, seats and walking routes all come from there, and `tests/layout.test.ts` checks that no route passes through a wall, a partition or the coffee table.
 
 ## Contributing
 

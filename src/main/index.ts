@@ -3,9 +3,13 @@ import { join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { AGENTS } from '@shared/agents'
 import type { NewTaskInput, Settings } from '@shared/types'
+import { runDemoTask } from './demo'
 import { Orchestrator } from './orchestrator'
 import { runAgentTask } from './runner'
 import { clearApiKey, loadApiKey, loadState, saveApiKey, saveState } from './store'
+
+/** Set AGENT_OFFICE_DEMO=1 to run with canned output and no API key. For development only. */
+const DEMO = process.env.AGENT_OFFICE_DEMO === '1'
 
 let win: BrowserWindow | null = null
 let orchestrator: Orchestrator
@@ -44,8 +48,8 @@ app.whenReady().then(() => {
     agents: AGENTS,
     load: loadState,
     save: saveState,
-    getApiKey: loadApiKey,
-    run: runAgentTask,
+    getApiKey: () => (DEMO ? 'demo' : loadApiKey()),
+    run: DEMO ? runDemoTask : runAgentTask,
     onChange: (snap) => win?.webContents.send('office:snapshot', snap)
   })
 

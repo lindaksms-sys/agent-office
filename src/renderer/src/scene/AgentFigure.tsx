@@ -1,11 +1,11 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
 import * as THREE from 'three'
 import type { AgentDefinition, AgentRuntimeState } from '@shared/types'
-import { AISLE_X, LOUNGE_FACING, LOUNGE_SPOTS, seatFor } from './layout'
+import { deskSpot, loungeSpot, route } from './layout'
 
-const SPEED = 2.6
+const SPEED = 3
 const SKIN = '#f1c7a5'
 
 interface Props {
@@ -28,8 +28,9 @@ const ACTIVITY_ICON: Record<string, string> = {
 }
 
 /**
- * A stylised office worker. Walks to its desk when it has a task and back to the
- * lounge when it's done, going through the aisle so it doesn't cut through furniture.
+ * A stylised office worker. Walks to its cubicle when it has a task and back to the
+ * break room when it's done, following the floor plan's route so it uses the doors
+ * and goes round the furniture.
  */
 export function AgentFigure({ def, state, index, pendingApprovals, selected, onSelect }: Props) {
   const root = useRef<THREE.Group>(null)
@@ -42,64 +43,62 @@ export function AgentFigure({ def, state, index, pendingApprovals, selected, onS
   const [walking, setWalking] = useState(false)
 
   const atWork = state.taskId !== null
-  const spot = index % LOUNGE_SPOTS.length
-  const target = atWork ? seatFor(def.desk) : LOUNGE_SPOTS[spot]
-  const restFacing = LOUNGE_FACING[spot]
+  const lounge = loungeSpot(index)
+  const desk = useMemo(() => deskSpot(def.desk), [def.desk])
 
-  // Path state lives in refs so re-renders don't reset the walk.
-  const path = useRef<THREE.Vector3[]>([])
-  const lastTarget = useRef<string>('')
+  // One fixed path from the agent's break room seat (start) to its desk (end).
+  // Getting a task walks it forwards, finishing walks it back, even mid-journey.
+  const path = useMemo(() => route(lounge, desk).map(([x, z]) => new THREE.Vector3(x, 0, z)), [lounge, desk])
+  /** The agent is always somewhere between path[leg] and path[leg + 1]. */
+  const leg = useRef(0)
   const initialised = useRef(false)
+  const wasMoving = useRef(false)
 
   useFrame((_, dt) => {
     const g = root.current
     if (!g) return
-    const key = target.join(',')
+    const last = path.length - 1
     if (!initialised.current) {
-      g.position.set(...target)
-      g.rotation.y = atWork ? Math.PI : restFacing
-      lastTarget.current = key
+      g.position.copy(atWork ? path[last] : path[0])
+      g.rotation.y = atWork ? desk.facing : lounge.facing
+      leg.current = atWork ? last - 1 : 0
       initialised.current = true
     }
-    if (key !== lastTarget.current) {
-      lastTarget.current = key
-      const from = g.position.clone()
-      const to = new THREE.Vector3(...target)
-      // Step out from the seat, walk along the aisle, then step in.
-      path.current = [
-        new THREE.Vector3(from.x, 0, from.z + (atWork ? 0 : 0.8)),
-        new THREE.Vector3(AISLE_X, 0, from.z + (atWork ? 0 : 0.8)),
-        new THREE.Vector3(AISLE_X, 0, to.z + (atWork ? 0.8 : 0)),
-        new THREE.Vector3(to.x, 0, to.z + (atWork ? 0.8 : 0)),
-        to
-      ]
-      setWalking(true)
-    }
 
-    const t = performance.now() / 1000
+    const goal = atWork ? path[last] : path[0]
     let moving = false
-    if (path.current.length) {
-      const next = path.current[0]
-      const delta = next.clone().sub(g.position)
-      const dist = delta.length()
-      const step = SPEED * Math.min(dt, 0.1)
-      if (dist <= step) {
+    if (g.position.distanceToSquared(goal) > 1e-6) {
+      moving = true
+      let budget = SPEED * Math.min(dt, 0.1)
+      // Spend this frame's distance along the path, turning corners as needed.
+      while (budget > 0) {
+        const next = path[atWork ? leg.current + 1 : leg.current]
+        const delta = next.clone().sub(g.position)
+        const dist = delta.length()
+        if (dist > 1e-4) {
+          const want = Math.atan2(delta.x, delta.z)
+          g.rotation.y = lerpAngle(g.rotation.y, want, 0.25)
+        }
+        if (dist > budget) {
+          g.position.addScaledVector(delta.normalize(), budget)
+          break
+        }
         g.position.copy(next)
-        path.current.shift()
-        if (!path.current.length) setWalking(false)
-      } else {
-        delta.normalize()
-        g.position.addScaledVector(delta, step)
-        const want = Math.atan2(delta.x, delta.z)
-        g.rotation.y = THREE.MathUtils.lerp(g.rotation.y, want, 0.25)
-        moving = true
+        budget -= dist
+        if (atWork && leg.current < last - 1) leg.current++
+        else if (!atWork && leg.current > 0) leg.current--
+        else break
       }
     } else {
-      const want = atWork ? Math.PI : restFacing
-      g.rotation.y = THREE.MathUtils.lerp(g.rotation.y, want, 0.1)
+      g.rotation.y = lerpAngle(g.rotation.y, atWork ? desk.facing : lounge.facing, 0.12)
+    }
+    if (moving !== wasMoving.current) {
+      wasMoving.current = moving
+      setWalking(moving)
     }
 
     // Pose: walking swings limbs, sitting lowers the body, working taps the keyboard.
+    const t = performance.now() / 1000
     const seated = !moving
     const swing = moving ? Math.sin(t * 10) * 0.6 : 0
     if (leftLeg.current && rightLeg.current) {
@@ -149,7 +148,7 @@ export function AgentFigure({ def, state, index, pendingApprovals, selected, onS
       }}
     >
       {(selected || hovered) && (
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]}>
           <ringGeometry args={[0.45, 0.58, 40]} />
           <meshBasicMaterial color={def.colour} transparent opacity={selected ? 0.95 : 0.5} />
         </mesh>
@@ -185,7 +184,7 @@ export function AgentFigure({ def, state, index, pendingApprovals, selected, onS
             <meshBasicMaterial color="#1b1f27" />
           </mesh>
         ))}
-        <Html position={[0, 1.95, 0]} center distanceFactor={16} zIndexRange={[10, 0]}>
+        <Html position={[0, 1.95, 0]} center distanceFactor={18} zIndexRange={[10, 0]}>
           <div
             className={`agent-tag ${selected ? 'selected' : ''}`}
             style={{ borderColor: def.colour }}
@@ -199,6 +198,12 @@ export function AgentFigure({ def, state, index, pendingApprovals, selected, onS
       </group>
     </group>
   )
+}
+
+/** Turn towards an angle the short way round, so agents never spin the long way. */
+function lerpAngle(from: number, to: number, t: number): number {
+  const diff = Math.atan2(Math.sin(to - from), Math.cos(to - from))
+  return from + diff * t
 }
 
 // Limbs pivot from the top, so shift the geometry down.
