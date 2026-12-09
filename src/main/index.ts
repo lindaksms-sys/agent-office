@@ -5,7 +5,16 @@ import Anthropic from '@anthropic-ai/sdk'
 import { AGENTS } from '@shared/agents'
 import { LEAD_STATUSES, leadsCsv } from '@shared/leads'
 import type { ConnectionId, LeadStatus, NewTaskInput, Settings } from '@shared/types'
-import { canDeliver, connectAccount, connectionStatuses, deliver, disconnect, initConnections, reconnectAccount } from './connections'
+import {
+  canDeliver,
+  chooseAccount,
+  connectAccount,
+  connectionStatuses,
+  deliver,
+  disconnect,
+  initConnections,
+  reconnectAccount
+} from './connections'
 import { runDemoTask } from './demo'
 import { Orchestrator } from './orchestrator'
 import { runAgentTask } from './runner'
@@ -80,9 +89,13 @@ app.whenReady().then(async () => {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
   }
-  ipcMain.handle('office:connect', (_e, id: ConnectionId, clientId: string, clientSecret: string) =>
-    signIn(() => connectAccount(id, String(clientId), String(clientSecret)))
+  ipcMain.handle('office:connect', (_e, id: ConnectionId, clientId: string, clientSecret: string, token?: string) =>
+    signIn(() => connectAccount(id, String(clientId), String(clientSecret), token ? String(token) : undefined))
   )
+  ipcMain.handle('office:choose-account', async (_e, id: ConnectionId, choice: string) => {
+    await chooseAccount(id, String(choice))
+    orchestrator.refresh()
+  })
   ipcMain.handle('office:reconnect', (_e, id: ConnectionId) => signIn(() => reconnectAccount(id)))
   ipcMain.handle('office:disconnect', async (_e, id: ConnectionId) => {
     await disconnect(id)

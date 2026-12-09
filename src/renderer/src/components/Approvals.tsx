@@ -95,8 +95,9 @@ export function Approvals() {
     <div className="approvals">
       <p className="muted">
         Agents never post or send anything on their own. Anything meant for the outside world lands here first.
-        Approving an email sends it from your Gmail and approving a LinkedIn post publishes it on your profile, once
-        you've connected them in Settings. Everything else is copied so you can paste it where it needs to go.
+        Approving an email sends it from your Gmail. Approving a LinkedIn or Facebook post publishes it on your
+        profile or Page. That's once you've connected them in Settings. Everything else is copied so you can paste it
+        where it needs to go.
       </p>
       {pending.length === 0 && <div className="empty">Nothing waiting for your OK.</div>}
       {pending.map((a) => (

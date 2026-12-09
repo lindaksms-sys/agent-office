@@ -114,7 +114,7 @@ export interface Delivery {
   link?: string
 }
 
-export type ConnectionId = 'gmail' | 'linkedin'
+export type ConnectionId = 'gmail' | 'linkedin' | 'facebook'
 
 /** An outside account the user has connected, as the app's window sees it. Never includes keys or tokens. */
 export interface ConnectionStatus {
@@ -124,6 +124,9 @@ export interface ConnectionStatus {
   account: string
   /** When the sign-in runs out and the user has to sign in again. Missing when it doesn't run out. */
   expiresAt?: number
+  /** When one sign-in covers several places to post, e.g. Facebook Pages: all of them, and `choice` is the one in use. */
+  choices?: { id: string; name: string }[]
+  choice?: string
 }
 
 export interface AgentRuntimeState {
@@ -179,11 +182,16 @@ export interface OfficeApi {
   decideApproval(id: string, approve: boolean): Promise<void>
   /** Try again to send an approved item that failed to go out. */
   retryDelivery(id: string): Promise<void>
-  /** Opens the browser to sign in to an account with the user's own keys for that service. */
-  connect(id: ConnectionId, clientId: string, clientSecret: string): Promise<{ ok: boolean; error?: string }>
+  /**
+   * Opens the browser to sign in to an account with the user's own keys for that service. Where a
+   * service offers it, a sign-in the user made on the service's own site can be passed as `token` instead.
+   */
+  connect(id: ConnectionId, clientId: string, clientSecret: string, token?: string): Promise<{ ok: boolean; error?: string }>
   /** Signs in again with the keys already saved, for sign-ins that run out. */
   reconnect(id: ConnectionId): Promise<{ ok: boolean; error?: string }>
   disconnect(id: ConnectionId): Promise<void>
+  /** Picks which of a connection's `choices` approved items go to. */
+  chooseAccount(id: ConnectionId, choice: string): Promise<void>
   setLeadStatus(id: string, status: LeadStatus): Promise<void>
   deleteLead(id: string): Promise<void>
   /** Saves the leads list as a spreadsheet file. Resolves with where it was saved, or null if cancelled. */

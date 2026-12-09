@@ -4,6 +4,14 @@ import { join } from 'node:path'
 import { deliveryRoute, deliveryTarget } from '@shared/delivery'
 import { parseEmailDraft } from '@shared/email'
 import type { Approval, ConnectionId, ConnectionStatus } from '@shared/types'
+import {
+  connectFacebook,
+  connectFacebookWithToken,
+  NoPagesError,
+  postToFacebookPage,
+  selectedPage,
+  type FacebookAccount
+} from './facebook'
 import { connectGmail, revokeGmail, sendGmail, type GmailAccount } from './gmail'
 import { connectLinkedIn, LINKEDIN_EXPIRED, postToLinkedIn, type LinkedInAccount } from './linkedin'
 
@@ -11,6 +19,7 @@ import { connectLinkedIn, LINKEDIN_EXPIRED, postToLinkedIn, type LinkedInAccount
 interface Secrets {
   gmail?: GmailAccount
   linkedin?: LinkedInAccount
+  facebook?: FacebookAccount
 }
 
 const file = () => join(app.getPath('userData'), 'connections.bin')
@@ -51,18 +60,59 @@ export function connectionStatuses(): ConnectionStatus[] {
       connected: !!secrets.linkedin,
       account: secrets.linkedin?.name ?? '',
       ...(secrets.linkedin ? { expiresAt: secrets.linkedin.expiresAt } : {})
+    },
+    {
+      id: 'facebook',
+      connected: !!secrets.facebook,
+      account: (secrets.facebook && selectedPage(secrets.facebook)?.name) ?? '',
+      ...(secrets.facebook
+        ? { choices: secrets.facebook.pages.map((p) => ({ id: p.id, name: p.name })), choice: secrets.facebook.pageId }
+        : {})
     }
   ]
 }
 
 const openInBrowser = (url: string) => shell.openExternal(url)
 
-/** Signs in to one service with the user's own keys for it, and keeps the result (encrypted). */
-export async function connectAccount(id: ConnectionId, clientId: string, clientSecret: string): Promise<void> {
+/** Set when a Facebook sign-in came back with no Pages, so the next try also asks for the business portfolio. */
+let facebookNeedsBusiness = false
+
+async function signInToFacebook(keys: { clientId: string; clientSecret: string }, token?: string): Promise<FacebookAccount> {
+  if (token) return connectFacebookWithToken(keys, token)
+  try {
+    const account = await connectFacebook(keys, openInBrowser, { withBusiness: facebookNeedsBusiness })
+    facebookNeedsBusiness = false
+    return account
+  } catch (err) {
+    if (!(err instanceof NoPagesError)) throw err
+    if (facebookNeedsBusiness) {
+      throw new Error(`${err.message} Check that you're an admin of the Page and that you ticked it when Facebook asked which Pages to share.`)
+    }
+    facebookNeedsBusiness = true
+    throw new Error(
+      `${err.message} Press the sign-in button again. This time Facebook will also ask about your business portfolio, which is where it keeps some Pages. When it asks which Pages to share, tick yours.`
+    )
+  }
+}
+
+/**
+ * Signs in to one service with the user's own keys for it, and keeps the result (encrypted).
+ * `token` is only for services where the user can make a sign-in on the service's own site instead.
+ */
+export async function connectAccount(id: ConnectionId, clientId: string, clientSecret: string, token?: string): Promise<void> {
   const keys = { clientId, clientSecret }
   if (id === 'gmail') secrets = { ...secrets, gmail: await connectGmail(keys, openInBrowser) }
   else if (id === 'linkedin') secrets = { ...secrets, linkedin: await connectLinkedIn(keys, openInBrowser) }
+  else if (id === 'facebook') secrets = { ...secrets, facebook: await signInToFacebook(keys, token) }
   else throw new Error("Agent Office doesn't know how to connect that yet.")
+  await save()
+}
+
+/** Picks which Page (or similar) a connection posts to, from the ones the sign-in covers. */
+export async function chooseAccount(id: ConnectionId, choice: string): Promise<void> {
+  if (id !== 'facebook' || !secrets.facebook) return
+  if (!secrets.facebook.pages.some((p) => p.id === choice)) return
+  secrets = { ...secrets, facebook: { ...secrets.facebook, pageId: choice } }
   await save()
 }
 
@@ -79,7 +129,8 @@ export async function disconnect(id: ConnectionId): Promise<void> {
   const { [id]: _gone, ...rest } = secrets
   secrets = rest
   await save()
-  // LinkedIn has no way for an app like this to cancel a sign-in, so forgetting it is all there is to do.
+  // LinkedIn has no way for an app like this to cancel a sign-in, and Facebook's needs a sign-in that isn't
+  // kept, so for those forgetting it is all there is to do.
   if (gmail) await revokeGmail(gmail)
 }
 
@@ -101,6 +152,10 @@ export async function deliver(approval: Approval, taskTitle: string): Promise<{ 
   if (route?.id === 'linkedin' && secrets.linkedin) {
     const link = await postToLinkedIn(secrets.linkedin, approval.content)
     return { detail: `Posted on LinkedIn as ${secrets.linkedin.name}`, ...(link ? { link } : {}) }
+  }
+  if (route?.id === 'facebook' && secrets.facebook) {
+    const link = await postToFacebookPage(secrets.facebook, approval.content)
+    return { detail: `Posted on Facebook as ${route.account}`, ...(link ? { link } : {}) }
   }
   if (secrets.linkedin && deliveryTarget(approval) === 'linkedin') throw new Error(LINKEDIN_EXPIRED)
   throw new Error('The account this would go out through is no longer connected.')

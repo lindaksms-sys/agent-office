@@ -20,6 +20,15 @@ export function deliveryTarget(approval: Item): ConnectionId | null {
   ) {
     return 'linkedin'
   }
+  // Apps can only post to Facebook Pages, never to a personal profile, a group or Messenger.
+  if (
+    /\bfacebook\b/.test(channel) &&
+    /\bpost\b/.test(channel) &&
+    !/\b(message|messenger|dm|comment|reply|group|story|reel|ad|advert|event|profile|marketplace)\b/.test(channel) &&
+    !/\b(group|profile|messenger|marketplace)\b/i.test(approval.destination)
+  ) {
+    return 'facebook'
+  }
   return null
 }
 
@@ -48,6 +57,12 @@ export function approveLabel(route: ConnectionStatus): { label: string; hint: st
     return {
       label: `Approve and post to LinkedIn as ${route.account}`,
       hint: 'Posts it on your LinkedIn profile straight away, where anyone can see it'
+    }
+  }
+  if (route.id === 'facebook') {
+    return {
+      label: `Approve and post to ${route.account} on Facebook`,
+      hint: `Posts it on your Facebook Page ${route.account} straight away`
     }
   }
   return { label: `Approve and send from ${route.account}`, hint: `Sends it from ${route.account} straight away` }
