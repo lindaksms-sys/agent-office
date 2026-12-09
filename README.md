@@ -12,12 +12,15 @@ Every agent runs on [Claude](https://www.anthropic.com/claude) using your own An
 
 ![Agents walking through the break room's sliding doors](docs/doors.png)
 
+![The task board on the meeting room screen](docs/meeting-room-board.png)
+
 ## What it does
 
 - **A live 3D office.** Agents sit in their cubicles when they're working and relax in the glass-walled break room when they're not. They only ever come and go through doors: each cubicle has a glass gate that swings open for its owner and the break room has sliding doors that open as anyone walks up.
 - **See them typing.** Click an agent and press **Zoom in** (or scroll to zoom) to watch over their shoulder: hands on the keyboard, keys lighting up and text filling the screen while they write. The camera follows the agent you've picked, and **Whole office** takes you back out.
 - **Click any agent** to see what they're doing right now: their current task, live output as it's written, and a log of what they've done.
 - **Task board.** Add a task, give it a brief and either assign it to someone or leave it for autopilot.
+- **Meeting room board.** The big screen in the meeting room shows the same task board, live. Press **Meeting room board** or click the screen to walk the camera over to it.
 - **Follow-ups.** When an agent has finished, reply to their work from their panel or from the task card: ask for changes, more detail or a next step. It goes back to the same agent, who sees the brief, what they wrote and every earlier follow-up.
 - **Autopilot.** Turn it on and free agents pick up unassigned tasks that match their skills (based on tags).
 - **Approvals.** If an agent drafts something meant for the outside world (a post, an email, a message), it lands in Approvals first. Nothing goes out until you say yes.

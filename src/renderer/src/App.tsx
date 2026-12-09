@@ -45,6 +45,13 @@ export default function App() {
                 </button>
               )
             })}
+            <button
+              className="roster-chip"
+              onClick={() => lookAt('board')}
+              title="See the task board on the meeting room screen"
+            >
+              Meeting room board
+            </button>
             <button className="roster-chip" onClick={() => lookAt('overview')} title="Back to the view of the whole office">
               Whole office
             </button>

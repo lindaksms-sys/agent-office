@@ -2,12 +2,14 @@ import { useMemo } from 'react'
 import * as THREE from 'three'
 import { Desk } from './Desk'
 import { Doors } from './Doors'
+import { MeetingBoard } from './MeetingBoard'
 import {
   BREAK_ROOM,
   CUBICLE,
   DESKS,
   GLASS_WALLS,
   LOUNGE,
+  MEETING_BOARD,
   MEETING_ROOM,
   ROOM,
   cubicleWalls,
@@ -308,7 +310,7 @@ function BreakRoom() {
 
 function MeetingRoom() {
   const cx = (MEETING_ROOM.left + MEETING_ROOM.right) / 2
-  const cz = 6.1
+  const cz = MEETING_BOARD.z
   const w = MEETING_ROOM.right - MEETING_ROOM.left
   const d = MEETING_ROOM.front - MEETING_ROOM.back
   return (
@@ -347,15 +349,7 @@ function MeetingRoom() {
           </group>
         ))
       )}
-      {/* presentation screen on the side wall */}
-      <mesh position={[HALF_W - 0.16, 1.65, cz]}>
-        <boxGeometry args={[0.08, 1.4, 2.6]} />
-        <meshStandardMaterial color="#101217" />
-      </mesh>
-      <mesh position={[HALF_W - 0.21, 1.65, cz]} rotation={[0, -Math.PI / 2, 0]}>
-        <planeGeometry args={[2.45, 1.25]} />
-        <meshStandardMaterial color="#24406b" emissive="#3b6fd1" emissiveIntensity={0.7} />
-      </mesh>
+      <MeetingBoard />
       <Plant at={[MEETING_ROOM.left + 0.8, MEETING_ROOM.back + 0.8]} scale={0.9} />
       <WallSign text="Meeting room" position={[11, 2.1, MEETING_ROOM.back + 0.1]} plaque />
     </group>

@@ -1,17 +1,19 @@
 import { create } from 'zustand'
 import type { AppSnapshot } from '@shared/types'
 
+export type CameraView = 'close' | 'overview' | 'board'
+
 interface UiState {
   snap: AppSnapshot | null
   selectedAgent: string | null
   tab: 'board' | 'approvals' | 'settings'
   /** Ask the 3D camera to fly somewhere. The number changes every time so repeat asks still count. */
-  cameraRequest: { view: 'close' | 'overview'; n: number } | null
+  cameraRequest: { view: CameraView; n: number } | null
   setSnap(snap: AppSnapshot): void
   select(id: string | null): void
   setTab(tab: UiState['tab']): void
-  /** Fly in close to the selected agent, or back out to see the whole office. */
-  lookAt(view: 'close' | 'overview'): void
+  /** Fly in close to the selected agent, over to the meeting room board, or back out to see the whole office. */
+  lookAt(view: CameraView): void
 }
 
 export const useOffice = create<UiState>((set) => ({
@@ -25,7 +27,8 @@ export const useOffice = create<UiState>((set) => ({
   lookAt: (view) =>
     set((s) => ({
       cameraRequest: { view, n: (s.cameraRequest?.n ?? 0) + 1 },
-      selectedAgent: view === 'overview' ? null : s.selectedAgent
+      // Only the close-up is about an agent. The other views let go of whoever was picked.
+      selectedAgent: view === 'close' ? s.selectedAgent : null
     }))
 }))
 

@@ -91,6 +91,9 @@ export function cubicleWalls(desk: number): Segment[] {
 export const BREAK_ROOM = { left: 2.2, right: HALF_W, back: -HALF_D, front: 1.5, doorZ: -2, doorWidth: 2 }
 export const MEETING_ROOM = { left: 5.5, right: HALF_W, back: 3.2, front: HALF_D, doorZ: 6, doorWidth: 1.8 }
 
+/** The big screen on the meeting room's side wall. It shows the task board and faces into the room. */
+export const MEETING_BOARD = { x: HALF_W - 0.2, y: 1.75, z: 6.1, width: 4.6, height: 2.1 }
+
 /** Full-height glass walls. Gaps between segments are doorways. */
 export const GLASS_WALLS: Segment[] = [
   // Break room, wall facing the aisle (with a doorway)
