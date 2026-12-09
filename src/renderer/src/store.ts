@@ -40,3 +40,4 @@ export function pendingApprovalsFor(snap: AppSnapshot | null, agentId: string): 
 export const EMPTY_TASKS: AppSnapshot['tasks'] = []
 export const EMPTY_APPROVALS: AppSnapshot['approvals'] = []
 export const EMPTY_LEADS: AppSnapshot['leads'] = []
+export const EMPTY_CONNECTIONS: AppSnapshot['connections'] = []

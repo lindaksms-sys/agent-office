@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { DEFAULT_SEARCH_LIMIT, SEARCH_LIMITS, type Settings } from '@shared/types'
 import { useOffice } from '../store'
+import { Connections } from './Connections'
 
 const MODELS = [
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 (recommended)' },
@@ -67,6 +68,8 @@ export function SettingsPanel() {
         )}
       </section>
 
+      <Connections />
+
       <section>
         <h3>Model</h3>
         <select value={settings.model} onChange={(e) => update({ model: e.target.value })}>
@@ -112,8 +115,8 @@ export function SettingsPanel() {
           <span>Let free agents pick up unassigned tasks that match their skills</span>
         </label>
         <p className="muted small">
-          Tags decide who takes what: research → Rae, idea → Rex, icp → Ivy, admin or email → Pip. Even on autopilot,
-          nothing gets posted or sent without your OK.
+          Tags decide who takes what. For example, a task tagged research goes to Rae, leads to Leo, social to Sol and
+          email to Pip. Even on autopilot, nothing gets posted or sent without your OK.
         </p>
       </section>
     </div>

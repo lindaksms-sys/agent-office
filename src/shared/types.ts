@@ -100,6 +100,26 @@ export interface Approval {
   status: ApprovalStatus
   createdAt: number
   decidedAt?: number
+  /** Set when an approved item goes out through a connected account. Missing when it was only copied. */
+  delivery?: Delivery
+}
+
+/** How sending an approved item went. */
+export interface Delivery {
+  state: 'sending' | 'sent' | 'failed'
+  /** e.g. "Sent from you@example.com", or what went wrong. */
+  detail: string
+  at: number
+}
+
+export type ConnectionId = 'gmail'
+
+/** An outside account the user has connected, as the app's window sees it. Never includes keys or tokens. */
+export interface ConnectionStatus {
+  id: ConnectionId
+  connected: boolean
+  /** The account that's signed in, e.g. an email address. */
+  account: string
 }
 
 export interface AgentRuntimeState {
@@ -132,6 +152,7 @@ export interface AppSnapshot {
   tasks: Task[]
   approvals: Approval[]
   leads: Lead[]
+  connections: ConnectionStatus[]
   settings: Settings
 }
 
@@ -152,6 +173,11 @@ export interface OfficeApi {
   /** Send a follow-up on a finished task to the agent who did it. */
   followUpTask(id: string, text: string): Promise<void>
   decideApproval(id: string, approve: boolean): Promise<void>
+  /** Try again to send an approved item that failed to go out. */
+  retryDelivery(id: string): Promise<void>
+  /** Opens the browser to sign in to Gmail with the user's own Google keys. */
+  connectGmail(clientId: string, clientSecret: string): Promise<{ ok: boolean; error?: string }>
+  disconnect(id: ConnectionId): Promise<void>
   setLeadStatus(id: string, status: LeadStatus): Promise<void>
   deleteLead(id: string): Promise<void>
   /** Saves the leads list as a spreadsheet file. Resolves with where it was saved, or null if cancelled. */

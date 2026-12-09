@@ -25,6 +25,7 @@ Every agent runs on [Claude](https://www.anthropic.com/claude) using your own An
 - **Autopilot.** Turn it on and free agents pick up unassigned tasks that match their skills (based on tags).
 - **Leads.** The lead generation agent fills a list of potential customers that you can review, export and hand to the outreach agent.
 - **Approvals.** If an agent drafts something meant for the outside world (a post, an email, a message), it lands in Approvals first. Nothing goes out until you say yes.
+- **Send from your own Gmail.** Connect Gmail with your own free Google keys and approved emails are sent from your account. [How to connect Gmail](docs/connect-gmail.md).
 
 ## Meet the team
 
@@ -88,6 +89,7 @@ src/
   shared/agents.ts      the agent roster: names, roles, prompts, tools, autopilot tags
   shared/types.ts       types shared by every part of the app
   main/orchestrator.ts  task board, approvals and who's doing what
+  main/connections/     sign-in to outside accounts and sending what you approve
   main/runner.ts        talks to Claude (streaming, web search, approval requests)
   main/store.ts         saves tasks locally and keeps your key encrypted
   main/demo.ts          canned stand-in for Claude, used by demo mode
@@ -98,7 +100,8 @@ src/
 - Calls to Claude happen in Electron's main process, so your API key never reaches the window's web page.
 - Agents use **Claude Opus 5.5** by default at medium effort. You can switch to Sonnet 5.5 or Haiku 5.5 and change the effort in Settings.
 - Research, Idea Roaster and ICP Drafter can use Claude's built-in web search. Web search is billed by Anthropic per search on top of tokens.
-- Agents can't send anything themselves. When they want to, they call a `request_approval` tool and the item waits in Approvals. In this first version, approving copies the text to your clipboard so you can paste it where it needs to go. Sending straight from your own accounts is being built and will still wait for your OK.
+- Agents can't send anything themselves. When they want to, they call a `request_approval` tool and the item waits in Approvals. Approving an email sends it through Gmail when it's connected. Anything else is copied to your clipboard so you can paste it where it needs to go. Sending is only ever started by your own click on Approve, and the code that sends lives in `src/main/connections/`.
+- Connected accounts use the standard browser sign-in for desktop apps (OAuth with PKCE on a local port). Keys and sign-ins are encrypted with the operating system's keychain and never reach the app's window. Gmail is asked only for permission to send and to see your address.
 - If a request is declined by Claude's safety checks, the API retries it on a suitable fallback model automatically.
 
 ## Adding an agent
