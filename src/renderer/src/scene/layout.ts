@@ -33,23 +33,32 @@ export const AISLE_X = 0.5
 // Work area: two rows of glass-topped cubicles
 // ---------------------------------------------------------------------------
 
-export const CUBICLE = { width: 4, back: 0.8, front: 1.5, height: 1.35 }
+export const CUBICLE = { width: 3.2, back: 0.8, front: 1.5, height: 1.35 }
 
-/** Desk centres. Agents sit on the +z side and face the window wall. First four are in use. */
+/** Where each column of cubicles is centred, left to right. */
+const DESK_COLUMNS = [-12, -8.8, -5.6, -2.4]
+const BACK_ROW = -3.5
+const FRONT_ROW = 2.5
+
+/**
+ * Desk centres. Agents sit on the +z side and face the window wall. The numbers are the ones
+ * agents use for their desk, so new desks go on the end.
+ */
 export const DESKS: Point[] = [
-  [-11.5, -3.5],
-  [-7.5, -3.5],
-  [-11.5, 2.5],
-  [-7.5, 2.5],
-  // Spare cubicles ready for future agents.
-  [-3.5, -3.5],
-  [-3.5, 2.5]
+  [DESK_COLUMNS[0], BACK_ROW],
+  [DESK_COLUMNS[1], BACK_ROW],
+  [DESK_COLUMNS[0], FRONT_ROW],
+  [DESK_COLUMNS[1], FRONT_ROW],
+  [DESK_COLUMNS[2], BACK_ROW],
+  [DESK_COLUMNS[3], BACK_ROW],
+  [DESK_COLUMNS[2], FRONT_ROW],
+  [DESK_COLUMNS[3], FRONT_ROW]
 ]
 
 /** How far behind the desk the walkway for that row runs. */
 const ROW_LANE = 2.1
 /** Where the cubicle door sits, measured from the desk centre. Agents step in beside the chair. */
-const SIDE_STEP = 0.95
+const SIDE_STEP = 0.85
 export const CUBICLE_DOOR_WIDTH = 1.1
 /** How far behind the desk centre the agent sits, close enough to reach the keyboard. */
 export const SEAT_OFFSET = 0.78
@@ -180,7 +189,9 @@ export const LOUNGE = {
   armchairRight: [11.4, -5.2] as Point,
   beanBags: [
     [6.5, 0.2],
-    [9.2, 0.3]
+    [9.2, 0.3],
+    [11.8, 0.2],
+    [13.3, -1.2]
   ] as Point[],
   /** The clear walkway that runs from the door across the room. */
   laneZ: BREAK_ROOM.doorZ
@@ -195,17 +206,27 @@ function loungeApproach(...points: Point[]): Point[] {
   return [[AISLE_X, LOUNGE.laneZ], DOOR_INSIDE, ...points]
 }
 
-/** Where idle agents relax. Extra agents get the bean bags. */
+/** How far the two sofa seats are from its middle. */
+const SOFA_SEAT = 0.9
+
+function beanBagSpot(bag: Point): Spot {
+  return { seat: [bag[0], bag[1] - 0.2], facing: Math.PI, approach: loungeApproach([bag[0], LOUNGE.laneZ]) }
+}
+
+/**
+ * Where idle agents relax, one seat each. The order matters: an agent's place in the team list
+ * picks their seat, so new seats go on the end.
+ */
 export const LOUNGE_SPOTS: Spot[] = [
   {
-    seat: [LOUNGE.sofa[0] - 0.8, LOUNGE.sofa[1] + 0.4],
+    seat: [LOUNGE.sofa[0] - SOFA_SEAT, LOUNGE.sofa[1] + 0.4],
     facing: 0,
-    approach: loungeApproach([LEFT_COLUMN, LOUNGE.laneZ], [LEFT_COLUMN, SOFA_FRONT], [LOUNGE.sofa[0] - 0.8, SOFA_FRONT])
+    approach: loungeApproach([LEFT_COLUMN, LOUNGE.laneZ], [LEFT_COLUMN, SOFA_FRONT], [LOUNGE.sofa[0] - SOFA_SEAT, SOFA_FRONT])
   },
   {
-    seat: [LOUNGE.sofa[0] + 0.8, LOUNGE.sofa[1] + 0.4],
+    seat: [LOUNGE.sofa[0] + SOFA_SEAT, LOUNGE.sofa[1] + 0.4],
     facing: 0,
-    approach: loungeApproach([RIGHT_COLUMN, LOUNGE.laneZ], [RIGHT_COLUMN, SOFA_FRONT], [LOUNGE.sofa[0] + 0.8, SOFA_FRONT])
+    approach: loungeApproach([RIGHT_COLUMN, LOUNGE.laneZ], [RIGHT_COLUMN, SOFA_FRONT], [LOUNGE.sofa[0] + SOFA_SEAT, SOFA_FRONT])
   },
   {
     seat: [LOUNGE.armchairRight[0] - 0.4, LOUNGE.armchairRight[1]],
@@ -217,16 +238,8 @@ export const LOUNGE_SPOTS: Spot[] = [
     facing: Math.PI / 2,
     approach: loungeApproach([LEFT_COLUMN, LOUNGE.laneZ], [LEFT_COLUMN, LOUNGE.armchairLeft[1]])
   },
-  {
-    seat: [LOUNGE.beanBags[0][0], LOUNGE.beanBags[0][1] - 0.2],
-    facing: Math.PI,
-    approach: loungeApproach([LOUNGE.beanBags[0][0], LOUNGE.laneZ])
-  },
-  {
-    seat: [LOUNGE.beanBags[1][0], LOUNGE.beanBags[1][1] - 0.2],
-    facing: Math.PI,
-    approach: loungeApproach([LOUNGE.beanBags[1][0], LOUNGE.laneZ])
-  }
+  // Seats are kept well apart so no two name tags sit on top of each other from across the office.
+  ...LOUNGE.beanBags.map(beanBagSpot)
 ]
 
 export function loungeSpot(index: number): Spot {

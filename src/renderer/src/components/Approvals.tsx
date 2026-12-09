@@ -53,8 +53,8 @@ export function Approvals() {
     <div className="approvals">
       <p className="muted">
         Agents never post or send anything on their own. Anything meant for the outside world lands here first. In this
-        version, approving copies the text so you can paste it where it needs to go. Direct posting will come with the
-        social media and outreach agents, and it'll still wait for your OK.
+        version, approving copies the text so you can paste it where it needs to go. Sending straight from your own
+        accounts is being built, and it'll still wait for your OK.
       </p>
       {pending.length === 0 && <div className="empty">Nothing waiting for your OK.</div>}
       {pending.map((a) => (

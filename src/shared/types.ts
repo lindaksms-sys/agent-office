@@ -25,6 +25,8 @@ export interface AgentDefinition {
   webSearch: boolean
   /** Task tags this agent can pick up on its own when autopilot is on. */
   autopilotTags: string[]
+  /** What the agent may do with the leads list: read it, or read it and add to it. Leave out for no access. */
+  leads?: 'read' | 'write'
 }
 
 export type TaskStatus = 'backlog' | 'in-progress' | 'awaiting-approval' | 'done' | 'failed'
@@ -55,6 +57,32 @@ export interface Task {
   createdAt: number
   updatedAt: number
 }
+
+export type LeadStatus = 'new' | 'contacted' | 'replied' | 'not-a-fit'
+
+/** A possible customer an agent found. Only public business details belong here. */
+export interface Lead {
+  id: string
+  /** The person's name, or the business name when no person is known. */
+  name: string
+  company: string
+  /** Their job, e.g. "Founder". */
+  role: string
+  /** A publicly listed email address. Empty when none was found. Never a guess. */
+  email: string
+  website: string
+  /** Where the agent found them. */
+  source: string
+  /** Why they look like a good fit. */
+  fit: string
+  status: LeadStatus
+  foundBy: AgentId
+  taskId: string
+  createdAt: number
+}
+
+/** What an agent supplies when it saves a lead. */
+export type NewLead = Pick<Lead, 'name' | 'company' | 'role' | 'email' | 'website' | 'source' | 'fit'>
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected'
 
@@ -103,6 +131,7 @@ export interface AppSnapshot {
   agents: AgentRuntimeState[]
   tasks: Task[]
   approvals: Approval[]
+  leads: Lead[]
   settings: Settings
 }
 
@@ -123,6 +152,10 @@ export interface OfficeApi {
   /** Send a follow-up on a finished task to the agent who did it. */
   followUpTask(id: string, text: string): Promise<void>
   decideApproval(id: string, approve: boolean): Promise<void>
+  setLeadStatus(id: string, status: LeadStatus): Promise<void>
+  deleteLead(id: string): Promise<void>
+  /** Saves the leads list as a spreadsheet file. Resolves with where it was saved, or null if cancelled. */
+  exportLeads(): Promise<string | null>
   setApiKey(key: string): Promise<{ ok: boolean; error?: string }>
   clearApiKey(): Promise<void>
   updateSettings(patch: Partial<Omit<Settings, 'hasApiKey'>>): Promise<void>

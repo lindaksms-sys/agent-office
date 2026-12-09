@@ -36,6 +36,16 @@ describe('floor plan', () => {
     for (const a of AGENTS) expect(a.desk).toBeLessThan(DESKS.length)
   })
 
+  it('gives every agent a seat of their own, far enough from the next for both name tags to be read', () => {
+    for (const seats of [LOUNGE_SPOTS.map((s) => s.seat), DESKS.map((_, d) => deskSpot(d).seat)]) {
+      for (const [i, a] of seats.entries()) {
+        for (const b of seats.slice(i + 1)) {
+          expect(Math.hypot(a[0] - b[0], a[1] - b[1]), `${a} and ${b}`).toBeGreaterThan(1.5)
+        }
+      }
+    }
+  })
+
   it('starts and ends every route at the right seats', () => {
     const points = route(loungeSpot(0), deskSpot(0))
     expect(points[0]).toEqual(loungeSpot(0).seat)

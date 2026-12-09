@@ -1,5 +1,5 @@
 import { pendingFollowUp } from '@shared/tasks'
-import type { AgentDefinition, Task } from '@shared/types'
+import type { AgentDefinition, NewLead, Task } from '@shared/types'
 import type { RunCallbacks, RunResult } from './runner'
 
 const wait = (ms: number, signal?: AbortSignal) =>
@@ -10,6 +10,39 @@ const wait = (ms: number, signal?: AbortSignal) =>
       reject(new Error('Stopped.'))
     })
   })
+
+/** Made-up drafts so the approvals queue has something in it for each kind of agent. */
+const DEMO_APPROVALS: Record<string, { channel: string; destination: string; content: string }> = {
+  assistant: { channel: 'Email', destination: 'demo@example.com', content: 'Hello! This is a demo draft. Nothing has been sent.' },
+  outreach: {
+    channel: 'Email',
+    destination: 'hello@example.com',
+    content: 'Subject: A demo email\n\nHello! This is a demo outreach email. Nothing has been sent.'
+  },
+  social: { channel: 'LinkedIn post', destination: 'My LinkedIn profile', content: 'This is a demo post. Nothing has been posted.' }
+}
+
+/** Made-up leads on the reserved example.com domain, so nobody real ends up on a demo list. */
+const DEMO_LEADS: NewLead[] = [
+  {
+    name: 'Alex Example',
+    company: 'Example Bakery',
+    role: 'Owner',
+    email: 'hello@example.com',
+    website: 'https://example.com',
+    source: 'https://example.com/about',
+    fit: 'Demo lead. A small local business of the kind the brief describes.'
+  },
+  {
+    name: '',
+    company: 'Sample Studio',
+    role: '',
+    email: '',
+    website: 'https://example.org',
+    source: 'https://example.org',
+    fit: 'Demo lead with no published email address.'
+  }
+]
 
 /**
  * A stand-in for Claude used when AGENT_OFFICE_DEMO=1. It needs no API key and costs nothing,
@@ -46,14 +79,17 @@ export async function runDemoTask(
     await wait(90, signal)
   }
   let approvalsRequested = 0
-  if (agent.id === 'assistant' && !followUp) {
-    cb.onApprovalRequest({
-      channel: 'Email',
-      destination: 'demo@example.com',
-      content: 'Hello! This is a demo draft. Nothing has been sent.',
-      reason: 'Shows how approvals work in demo mode'
-    })
+  const demoApproval = DEMO_APPROVALS[agent.id]
+  if (demoApproval && !followUp) {
+    cb.onApprovalRequest({ ...demoApproval, reason: 'Shows how approvals work in demo mode' })
     approvalsRequested = 1
+  }
+  if (agent.leads === 'write' && !followUp) {
+    cb.onStatus('writing', 'Adding a lead to the list')
+    for (const lead of DEMO_LEADS) {
+      cb.onSaveLead(lead)
+      await wait(600, signal)
+    }
   }
   return { output: output.trim(), approvalsRequested }
 }
