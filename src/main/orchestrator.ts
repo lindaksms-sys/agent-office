@@ -7,6 +7,7 @@ import type {
   AgentRuntimeState,
   AppSnapshot,
   Approval,
+  ConnectionStatus,
   Lead,
   LeadStatus,
   NewTaskInput,
@@ -39,6 +40,12 @@ export interface OrchestratorDeps {
   ): Promise<RunResult>
   onChange(snap: AppSnapshot): void
   now?(): number
+  /** The outside accounts the user has connected. */
+  connections?(): ConnectionStatus[]
+  /** True when an approved item can be sent through a connected account instead of being copied. */
+  canDeliver?(approval: Approval): boolean
+  /** Sends an approved item. Resolves with a line saying where it went from, or throws with why it didn't go. */
+  deliver?(approval: Approval, taskTitle: string): Promise<string>
 }
 
 const LOG_LIMIT = 40
@@ -65,7 +72,19 @@ export class Orchestrator {
       .map((t) =>
         t.status === 'in-progress' ? { ...t, status: 'backlog', workedBy: pendingFollowUp(t) ? t.workedBy : null } : t
       )
-    this.approvals = state.approvals
+    // A send that was cut off when the app closed may or may not have gone. Say so instead of guessing.
+    this.approvals = state.approvals.map((a) =>
+      a.delivery?.state === 'sending'
+        ? {
+            ...a,
+            delivery: {
+              state: 'failed',
+              at: a.delivery.at,
+              detail: "The app closed before this finished sending. Check whether it went before you try again."
+            }
+          }
+        : a
+    )
     this.leads = state.leads ?? []
     this.settings = state.settings
     for (const a of deps.agents) {
@@ -83,6 +102,7 @@ export class Orchestrator {
       tasks: this.tasks.map((t) => ({ ...t })),
       approvals: this.approvals.map((a) => ({ ...a })),
       leads: this.leads.map((l) => ({ ...l })),
+      connections: this.deps.connections?.() ?? [],
       settings: { ...this.settings, hasApiKey: !!this.deps.getApiKey() }
     }
   }
@@ -196,6 +216,55 @@ export class Orchestrator {
     const task = this.tasks.find((t) => t.id === approval.taskId)
     if (task && task.status === 'awaiting-approval' && !stillPending) {
       this.updateTask(task.id, { status: 'done' })
+    }
+    this.persist()
+    this.emit(true)
+    if (approve && this.deps.canDeliver?.(approval)) void this.send(id)
+  }
+
+  /** Has another go at sending an approved item that didn't go out. */
+  retryDelivery(id: string): void {
+    const approval = this.approvals.find((a) => a.id === id)
+    if (!approval || approval.status !== 'approved' || approval.delivery?.state !== 'failed') return
+    if (!this.deps.canDeliver?.(approval)) {
+      this.setDelivery(id, 'failed', 'The account this would go out through is no longer connected.')
+      this.persist()
+      this.emit(true)
+      return
+    }
+    void this.send(id)
+  }
+
+  private setDelivery(id: string, state: 'sending' | 'sent' | 'failed', detail: string): void {
+    this.approvals = this.approvals.map((a) => (a.id === id ? { ...a, delivery: { state, detail, at: this.now() } } : a))
+  }
+
+  /**
+   * Sends one approved item through a connected account. This is the only place anything leaves
+   * the app, and it's only reached from the user's own Approve or Try again.
+   */
+  private async send(id: string): Promise<void> {
+    const approval = this.approvals.find((a) => a.id === id)
+    if (!approval || approval.status !== 'approved' || !this.deps.deliver) return
+    if (approval.delivery?.state === 'sending' || approval.delivery?.state === 'sent') return
+    const what = approval.channel.toLowerCase()
+    this.setDelivery(id, 'sending', 'Sending')
+    this.persist()
+    this.emit(true)
+    try {
+      const task = this.tasks.find((t) => t.id === approval.taskId)
+      const detail = await this.deps.deliver(approval, task?.title ?? '')
+      this.setDelivery(id, 'sent', detail)
+      this.setAgent(approval.agentId, {}, `The ${what} to ${approval.destination} went out`)
+      // Whoever was written to has now been contacted.
+      const to = approval.destination.trim().toLowerCase()
+      this.leads = this.leads.map((l) =>
+        l.status === 'new' && l.email && l.email.toLowerCase() === to ? { ...l, status: 'contacted' } : l
+      )
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      this.setDelivery(id, 'failed', message)
+      this.setAgent(approval.agentId, {}, `The ${what} to ${approval.destination} didn't go out: ${message}`)
     }
     this.persist()
     this.emit(true)

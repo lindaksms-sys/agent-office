@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { AGENTS } from '@shared/agents'
 import { LEAD_STATUSES, leadsCsv } from '@shared/leads'
-import type { LeadStatus, NewTaskInput, Settings } from '@shared/types'
+import type { ConnectionId, LeadStatus, NewTaskInput, Settings } from '@shared/types'
+import { canDeliver, connectGmailAccount, connectionStatuses, deliver, disconnect, initConnections } from './connections'
 import { runDemoTask } from './demo'
 import { Orchestrator } from './orchestrator'
 import { runAgentTask } from './runner'
@@ -47,13 +48,17 @@ function createWindow(): void {
 
 app.whenReady().then(async () => {
   if (!DEMO) await initApiKey()
+  await initConnections()
   orchestrator = new Orchestrator({
     agents: AGENTS,
     load: loadState,
     save: saveState,
     getApiKey: () => (DEMO ? 'demo' : loadApiKey()),
     run: DEMO ? runDemoTask : runAgentTask,
-    onChange: (snap) => win?.webContents.send('office:snapshot', snap)
+    onChange: (snap) => win?.webContents.send('office:snapshot', snap),
+    connections: connectionStatuses,
+    canDeliver,
+    deliver
   })
 
   ipcMain.handle('office:get-snapshot', () => orchestrator.snapshot())
@@ -64,6 +69,21 @@ app.whenReady().then(async () => {
   ipcMain.handle('office:retry-task', (_e, id: string) => orchestrator.retryTask(id))
   ipcMain.handle('office:follow-up-task', (_e, id: string, text: string) => orchestrator.followUpTask(id, String(text)))
   ipcMain.handle('office:decide-approval', (_e, id: string, approve: boolean) => orchestrator.decideApproval(id, approve))
+  ipcMain.handle('office:retry-delivery', (_e, id: string) => orchestrator.retryDelivery(id))
+  ipcMain.handle('office:connect-gmail', async (_e, clientId: string, clientSecret: string) => {
+    try {
+      await connectGmailAccount(String(clientId), String(clientSecret))
+      orchestrator.refresh()
+      win?.focus()
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  ipcMain.handle('office:disconnect', async (_e, id: ConnectionId) => {
+    await disconnect(id)
+    orchestrator.refresh()
+  })
   ipcMain.handle('office:set-lead-status', (_e, id: string, status: LeadStatus) => {
     if (LEAD_STATUSES.some((s) => s.value === status)) orchestrator.setLeadStatus(id, status)
   })

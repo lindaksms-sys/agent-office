@@ -1,12 +1,25 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AGENTS } from '../src/shared/agents'
-import { Orchestrator, type OrchestratorDeps } from '../src/main/orchestrator'
+import { Orchestrator, type OfficeState, type OrchestratorDeps } from '../src/main/orchestrator'
 import { searchBudget, searchBudgetNote, type RunCallbacks } from '../src/main/runner'
 import { latestOutput, taskConversation } from '../src/shared/tasks'
-import type { NewLead, Task } from '../src/shared/types'
+import type { Approval, NewLead, Task } from '../src/shared/types'
 
-function setup(opts: { autopilot?: boolean; requestApproval?: boolean; fail?: boolean; leads?: NewLead[] } = {}) {
+interface SetupOptions {
+  autopilot?: boolean
+  requestApproval?: boolean
+  fail?: boolean
+  leads?: NewLead[]
+  /** What the agent asks approval for. Defaults to a LinkedIn post. */
+  approval?: { channel: string; destination: string; content: string; reason: string }
+  /** Pretend an account is connected that can send approved items. Throws when it returns an Error. */
+  deliver?: () => string | Error
+  state?: Partial<OfficeState>
+}
+
+function setup(opts: SetupOptions = {}) {
   const saved: unknown[] = []
+  const delivered: string[] = []
   let release!: () => void
   const gate = new Promise<void>((r) => (release = r))
   const run = vi.fn(async (_k: string, _a: unknown, _t: unknown, _s: unknown, cb: RunCallbacks) => {
@@ -14,7 +27,7 @@ function setup(opts: { autopilot?: boolean; requestApproval?: boolean; fail?: bo
     cb.onText('Hello')
     for (const lead of opts.leads ?? []) cb.onSaveLead(lead)
     if (opts.requestApproval) {
-      cb.onApprovalRequest({ channel: 'LinkedIn post', destination: 'Feed', content: 'Post', reason: 'Launch' })
+      cb.onApprovalRequest(opts.approval ?? { channel: 'LinkedIn post', destination: 'Feed', content: 'Post', reason: 'Launch' })
     }
     await gate
     if (opts.fail) throw new Error('boom')
@@ -22,14 +35,30 @@ function setup(opts: { autopilot?: boolean; requestApproval?: boolean; fail?: bo
   })
   const deps: OrchestratorDeps = {
     agents: AGENTS,
-    load: () => ({ tasks: [], approvals: [], settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: !!opts.autopilot, searchLimit: 20 } }),
+    load: () => ({
+      tasks: [],
+      approvals: [],
+      settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: !!opts.autopilot, searchLimit: 20 },
+      ...opts.state
+    }),
     save: (s) => saved.push(s),
     getApiKey: () => 'test-key',
     run,
-    onChange: () => {}
+    onChange: () => {},
+    ...(opts.deliver
+      ? {
+          canDeliver: (a) => a.channel === 'Email',
+          deliver: async (a, title) => {
+            delivered.push(`${a.destination}|${title}`)
+            const result = opts.deliver!()
+            if (result instanceof Error) throw result
+            return result
+          }
+        }
+      : {})
   }
   const o = new Orchestrator(deps)
-  return { o, run, release, saved }
+  return { o, run, release, saved, delivered }
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
@@ -273,5 +302,91 @@ describe('leads', () => {
 
   it('starts with an empty list when the saved file is from before leads existed', () => {
     expect(setup().o.snapshot().leads).toEqual([])
+  })
+})
+
+describe('sending approved items', () => {
+  const email = { channel: 'Email', destination: 'sam@bakerco.example', content: 'Subject: Hello\n\nHi Sam', reason: 'First contact' }
+  const sam: NewLead = {
+    name: 'Sam Baker',
+    company: 'Baker & Co',
+    role: 'Owner',
+    email: 'Sam@bakerco.example',
+    website: '',
+    source: 'https://bakerco.example',
+    fit: 'Fits.'
+  }
+
+  async function awaitingApproval(opts: SetupOptions) {
+    const ctx = setup({ requestApproval: true, approval: email, ...opts })
+    ctx.o.createTask({ title: 'Write to Sam', brief: '', assignee: 'outreach', tags: [] })
+    ctx.release()
+    await flush()
+    return { ...ctx, id: ctx.o.snapshot().approvals[0].id }
+  }
+
+  it('sends nothing until the user approves, then sends once and marks the lead as contacted', async () => {
+    const { o, delivered, id } = await awaitingApproval({ deliver: () => 'Sent from me@example.com', leads: [sam] })
+    expect(delivered).toEqual([])
+    o.decideApproval(id, true)
+    o.decideApproval(id, true)
+    await flush()
+    expect(delivered).toEqual(['sam@bakerco.example|Write to Sam'])
+    expect(o.snapshot().approvals[0].delivery).toMatchObject({ state: 'sent', detail: 'Sent from me@example.com' })
+    expect(o.snapshot().leads[0].status).toBe('contacted')
+  })
+
+  it('sends nothing when the user turns it down', async () => {
+    const { o, delivered, id } = await awaitingApproval({ deliver: () => 'Sent' })
+    o.decideApproval(id, false)
+    await flush()
+    expect(delivered).toEqual([])
+    expect(o.snapshot().approvals[0].delivery).toBeUndefined()
+  })
+
+  it('only copies when no connected account can take it', async () => {
+    const post = await awaitingApproval({ deliver: () => 'Sent', approval: { ...email, channel: 'LinkedIn post' } })
+    post.o.decideApproval(post.id, true)
+    const unconnected = await awaitingApproval({})
+    unconnected.o.decideApproval(unconnected.id, true)
+    await flush()
+    expect(post.delivered).toEqual([])
+    expect(post.o.snapshot().approvals[0].delivery).toBeUndefined()
+    expect(unconnected.o.snapshot().approvals[0]).toMatchObject({ status: 'approved' })
+    expect(unconnected.o.snapshot().approvals[0].delivery).toBeUndefined()
+  })
+
+  it('says why a send failed, leaves the lead as new and lets the user try again', async () => {
+    let outcome: string | Error = new Error('Google has signed this app out.')
+    const { o, delivered, id } = await awaitingApproval({ deliver: () => outcome, leads: [sam] })
+    o.decideApproval(id, true)
+    await flush()
+    expect(o.snapshot().approvals[0].delivery).toMatchObject({ state: 'failed', detail: 'Google has signed this app out.' })
+    expect(o.snapshot().leads[0].status).toBe('new')
+    outcome = 'Sent from me@example.com'
+    o.retryDelivery(id)
+    await flush()
+    expect(delivered).toHaveLength(2)
+    expect(o.snapshot().approvals[0].delivery?.state).toBe('sent')
+    // Once it's gone, trying again does nothing.
+    o.retryDelivery(id)
+    await flush()
+    expect(delivered).toHaveLength(2)
+  })
+
+  it("doesn't resend something that was mid-send when the app closed", () => {
+    const stuck: Approval = {
+      id: 'a1',
+      taskId: 't1',
+      agentId: 'outreach',
+      ...email,
+      status: 'approved',
+      createdAt: 1,
+      delivery: { state: 'sending', detail: 'Sending', at: 2 }
+    }
+    const { o, delivered } = setup({ deliver: () => 'Sent', state: { approvals: [stuck] } })
+    expect(delivered).toEqual([])
+    expect(o.snapshot().approvals[0].delivery).toMatchObject({ state: 'failed' })
+    expect(o.snapshot().approvals[0].delivery?.detail).toMatch(/Check whether it went/)
   })
 })
