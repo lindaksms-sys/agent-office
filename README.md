@@ -38,6 +38,14 @@ npm run dev
 
 The first time it opens, paste your API key. It's encrypted with your system keychain (Keychain on macOS, DPAPI on Windows) and stored only on your computer. You can also set `ANTHROPIC_API_KEY` in your environment instead.
 
+### If it says "Electron uninstall"
+
+That means Electron's program file didn't download during `npm install`. Run this, then `npm run dev` again:
+
+```bash
+node node_modules/electron/install.js
+```
+
 ### Build an installer
 
 ```bash
