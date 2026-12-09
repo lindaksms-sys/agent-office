@@ -5,18 +5,28 @@ interface UiState {
   snap: AppSnapshot | null
   selectedAgent: string | null
   tab: 'board' | 'approvals' | 'settings'
+  /** Ask the 3D camera to fly somewhere. The number changes every time so repeat asks still count. */
+  cameraRequest: { view: 'close' | 'overview'; n: number } | null
   setSnap(snap: AppSnapshot): void
   select(id: string | null): void
   setTab(tab: UiState['tab']): void
+  /** Fly in close to the selected agent, or back out to see the whole office. */
+  lookAt(view: 'close' | 'overview'): void
 }
 
 export const useOffice = create<UiState>((set) => ({
   snap: null,
   selectedAgent: null,
   tab: 'board',
+  cameraRequest: null,
   setSnap: (snap) => set({ snap }),
   select: (selectedAgent) => set({ selectedAgent }),
-  setTab: (tab) => set({ tab })
+  setTab: (tab) => set({ tab }),
+  lookAt: (view) =>
+    set((s) => ({
+      cameraRequest: { view, n: (s.cameraRequest?.n ?? 0) + 1 },
+      selectedAgent: view === 'overview' ? null : s.selectedAgent
+    }))
 }))
 
 export function pendingApprovalsFor(snap: AppSnapshot | null, agentId: string): number {

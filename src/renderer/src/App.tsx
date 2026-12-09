@@ -14,6 +14,7 @@ export default function App() {
   const setTab = useOffice((s) => s.setTab)
   const selected = useOffice((s) => s.selectedAgent)
   const select = useOffice((s) => s.select)
+  const lookAt = useOffice((s) => s.lookAt)
 
   useEffect(() => {
     void window.office.getSnapshot().then(setSnap)
@@ -44,9 +45,13 @@ export default function App() {
                 </button>
               )
             })}
+            <button className="roster-chip" onClick={() => lookAt('overview')} title="Back to the view of the whole office">
+              Whole office
+            </button>
           </div>
           <div className="muted small">
-            {busy} working · {AGENTS.length - busy} resting · click an agent to see what they're doing
+            {busy} working · {AGENTS.length - busy} resting · click an agent to see what they're doing, scroll to zoom
+            in
           </div>
         </div>
         <AgentPanel />

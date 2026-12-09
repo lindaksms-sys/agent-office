@@ -75,6 +75,8 @@ textarea { resize: vertical; }
 .agent-panel h2 { margin: 0; font-size: 18px; }
 .agent-panel header p { margin: 2px 0 0; }
 .agent-panel .close { margin-left: auto; padding: 4px 8px; }
+.agent-panel .zoom { margin-left: auto; padding: 4px 10px; white-space: nowrap; }
+.agent-panel .zoom + .close { margin-left: 0; }
 .avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 18px; color: #fff; flex: none; }
 .status-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .current-task { margin-top: 10px; background: var(--panel-2); border-radius: 8px; padding: 10px; }

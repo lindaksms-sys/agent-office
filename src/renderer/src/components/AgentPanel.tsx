@@ -19,6 +19,7 @@ export function AgentPanel() {
   const id = useOffice((s) => s.selectedAgent)
   const select = useOffice((s) => s.select)
   const setTab = useOffice((s) => s.setTab)
+  const lookAt = useOffice((s) => s.lookAt)
   const outRef = useRef<HTMLDivElement>(null)
 
   const def = id ? getAgent(id) : undefined
@@ -48,6 +49,9 @@ export function AgentPanel() {
             {def.role}: {def.tagline}
           </p>
         </div>
+        <button className="ghost zoom" onClick={() => lookAt('close')} title={`Zoom in on ${def.name}`}>
+          Zoom in
+        </button>
         <button className="ghost close" onClick={() => select(null)} aria-label="Close">
           ✕
         </button>

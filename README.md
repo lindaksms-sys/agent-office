@@ -8,9 +8,14 @@ Every agent runs on [Claude](https://www.anthropic.com/claude) using your own An
 
 ![Agents leaving their cubicles for the break room](docs/closeup.png)
 
+![An agent typing at their desk, seen up close](docs/typing.png)
+
+![Agents walking through the break room's sliding doors](docs/doors.png)
+
 ## What it does
 
-- **A live 3D office.** Agents sit in their cubicles when they're working and relax in the glass-walled break room when they're not. Monitors and desk lamps light up while they work. Drag to look around and scroll to zoom.
+- **A live 3D office.** Agents sit in their cubicles when they're working and relax in the glass-walled break room when they're not. They only ever come and go through doors: each cubicle has a glass gate that swings open for its owner and the break room has sliding doors that open as anyone walks up.
+- **See them typing.** Click an agent and press **Zoom in** (or scroll to zoom) to watch over their shoulder: hands on the keyboard, keys lighting up and text filling the screen while they write. The camera follows the agent you've picked, and **Whole office** takes you back out.
 - **Click any agent** to see what they're doing right now: their current task, live output as it's written, and a log of what they've done.
 - **Task board.** Add a task, give it a brief and either assign it to someone or leave it for autopilot.
 - **Autopilot.** Turn it on and free agents pick up unassigned tasks that match their skills (based on tags).
@@ -116,7 +121,7 @@ $env:AGENT_OFFICE_DEMO=1; npm run dev           # Windows PowerShell
 
 ### Changing the office
 
-The floor plan lives in `src/renderer/src/scene/layout.ts`. Walls, doors, seats and walking routes all come from there, and `tests/layout.test.ts` checks that no route passes through a wall, a partition or the coffee table.
+The floor plan lives in `src/renderer/src/scene/layout.ts`. Walls, doors, seats and walking routes all come from there, and `tests/layout.test.ts` checks that no route passes through a wall, a partition or the coffee table, that every gap in a wall has a door and that every agent uses the break room door and their own cubicle gate.
 
 ## Contributing
 

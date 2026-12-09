@@ -48,12 +48,15 @@ export const DESKS: Point[] = [
 
 /** How far behind the desk the walkway for that row runs. */
 const ROW_LANE = 2.1
-/** Agents step into the cubicle beside the chair, not through its back. */
+/** Where the cubicle door sits, measured from the desk centre. Agents step in beside the chair. */
 const SIDE_STEP = 0.95
+export const CUBICLE_DOOR_WIDTH = 1.1
+/** How far behind the desk centre the agent sits, close enough to reach the keyboard. */
+export const SEAT_OFFSET = 0.78
 
 export function deskSpot(desk: number): Spot {
   const [x, z] = DESKS[desk % DESKS.length]
-  const seat: Point = [x, z + 0.85]
+  const seat: Point = [x, z + SEAT_OFFSET]
   return {
     seat,
     facing: Math.PI,
@@ -65,7 +68,7 @@ export function deskSpot(desk: number): Spot {
   }
 }
 
-/** Partition walls for one cubicle: a back panel and two sides, open towards the row's walkway. */
+/** Partition walls for one cubicle: a back panel, two sides and a front with a gap for the door. */
 export function cubicleWalls(desk: number): Segment[] {
   const [x, z] = DESKS[desk]
   const l = x - CUBICLE.width / 2
@@ -75,7 +78,9 @@ export function cubicleWalls(desk: number): Segment[] {
   return [
     { from: [l, back], to: [r, back] },
     { from: [l, back], to: [l, front] },
-    { from: [r, back], to: [r, front] }
+    { from: [r, back], to: [r, front] },
+    { from: [l, front], to: [x + SIDE_STEP - CUBICLE_DOOR_WIDTH / 2, front] },
+    { from: [x + SIDE_STEP + CUBICLE_DOOR_WIDTH / 2, front], to: [r, front] }
   ]
 }
 
@@ -99,6 +104,66 @@ export const GLASS_WALLS: Segment[] = [
   { from: [MEETING_ROOM.left, MEETING_ROOM.back], to: [MEETING_ROOM.left, MEETING_ROOM.doorZ - MEETING_ROOM.doorWidth / 2] },
   { from: [MEETING_ROOM.left, MEETING_ROOM.doorZ + MEETING_ROOM.doorWidth / 2], to: [MEETING_ROOM.left, MEETING_ROOM.front] }
 ]
+
+// ---------------------------------------------------------------------------
+// Doors: every gap in a wall has one, and agents only ever pass through these
+// ---------------------------------------------------------------------------
+
+export interface Door {
+  id: string
+  /** Sliding glass doors for rooms, a swinging gate for cubicles. */
+  kind: 'slide' | 'swing'
+  /** Centre of the doorway. */
+  at: Point
+  /** Which way the wall runs. */
+  along: 'x' | 'z'
+  width: number
+  height: number
+  /** For cubicle gates: the desk it belongs to. It opens only for that desk's agent. */
+  desk?: number
+}
+
+export const DOORS: Door[] = [
+  {
+    id: 'break-room',
+    kind: 'slide',
+    at: [BREAK_ROOM.left, BREAK_ROOM.doorZ],
+    along: 'z',
+    width: BREAK_ROOM.doorWidth,
+    height: 2.5
+  },
+  {
+    id: 'meeting-room',
+    kind: 'slide',
+    at: [MEETING_ROOM.left, MEETING_ROOM.doorZ],
+    along: 'z',
+    width: MEETING_ROOM.doorWidth,
+    height: 2.5
+  },
+  ...DESKS.map(
+    ([x, z], desk): Door => ({
+      id: `cubicle-${desk}`,
+      kind: 'swing',
+      at: [x + SIDE_STEP, z + CUBICLE.front],
+      along: 'x',
+      width: CUBICLE_DOOR_WIDTH,
+      height: 1.05,
+      desk
+    })
+  )
+]
+
+/** True when a walked step passes through this doorway (rather than a wall beside it). */
+export function passesThrough(door: Door, from: Point, to: Point): boolean {
+  const axis = door.along === 'x' ? 1 : 0 // the coordinate that changes when crossing the wall
+  const side = door.along === 'x' ? 0 : 1 // the coordinate that runs along the wall
+  const a = from[axis] - door.at[axis]
+  const b = to[axis] - door.at[axis]
+  if (a * b >= 0) return false
+  const t = a / (a - b)
+  const hit = from[side] + t * (to[side] - from[side])
+  return Math.abs(hit - door.at[side]) < door.width / 2
+}
 
 // ---------------------------------------------------------------------------
 // Break room furniture and seats
