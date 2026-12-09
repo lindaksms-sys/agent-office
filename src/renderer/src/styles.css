@@ -64,7 +64,12 @@ textarea { resize: vertical; }
 .dot.busy { opacity: 1; animation: pulse 1.2s infinite; }
 @keyframes pulse { 50% { transform: scale(1.5); } }
 
-/* 3D labels */
+/* Name tags floating over the 3D scene */
+.agent-tags { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.agent-tag-anchor { position: absolute; left: 0; top: 0; visibility: hidden; will-change: transform; }
+.agent-tag-anchor .agent-tag { pointer-events: auto; }
+.agent-tag-anchor .when-walking, .agent-tag-anchor.walking .when-still { display: none; }
+.agent-tag-anchor.walking .when-walking { display: inline; }
 .agent-tag { display: flex; align-items: center; gap: 4px; background: rgba(15, 17, 21, 0.85); border: 2px solid; border-radius: 999px; padding: 2px 8px; white-space: nowrap; font-size: 13px; cursor: pointer; user-select: none; }
 .agent-tag.selected { background: #fff; color: #111; }
 .agent-tag-badge { background: var(--warn); color: #111; border-radius: 999px; padding: 0 6px; font-weight: 700; font-size: 11px; }

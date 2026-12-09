@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { Html } from '@react-three/drei'
 import * as THREE from 'three'
 import type { AgentDefinition, AgentRuntimeState } from '@shared/types'
+import { tagElements } from './AgentTags'
 import { deskSpot, loungeSpot, route } from './layout'
 import { presence, updatePresence } from './presence'
 
@@ -13,19 +13,8 @@ interface Props {
   def: AgentDefinition
   state: AgentRuntimeState
   index: number
-  pendingApprovals: number
   selected: boolean
   onSelect(): void
-}
-
-const ACTIVITY_ICON: Record<string, string> = {
-  resting: '☕',
-  walking: '🚶',
-  thinking: '💭',
-  researching: '🔎',
-  writing: '⌨️',
-  'awaiting-approval': '✋',
-  error: '⚠️'
 }
 
 /**
@@ -33,7 +22,7 @@ const ACTIVITY_ICON: Record<string, string> = {
  * break room when it's done, following the floor plan's route so it uses the doors
  * and goes round the furniture.
  */
-export function AgentFigure({ def, state, index, pendingApprovals, selected, onSelect }: Props) {
+export function AgentFigure({ def, state, index, selected, onSelect }: Props) {
   const root = useRef<THREE.Group>(null)
   const body = useRef<THREE.Group>(null)
   const leftLeg = useRef<THREE.Mesh>(null)
@@ -42,11 +31,9 @@ export function AgentFigure({ def, state, index, pendingApprovals, selected, onS
   const rightArm = useRef<THREE.Group>(null)
   const leftFore = useRef<THREE.Group>(null)
   const rightFore = useRef<THREE.Group>(null)
-  const tag = useRef<HTMLDivElement>(null)
   /** The pose the body is easing towards, before any quick tapping is added on top. */
   const pose = useRef<Pose>({ ...POSES.lounge })
   const [hovered, setHovered] = useState(false)
-  const [walking, setWalking] = useState(false)
 
   const atWork = state.taskId !== null
   const lounge = loungeSpot(index)
@@ -58,11 +45,10 @@ export function AgentFigure({ def, state, index, pendingApprovals, selected, onS
   /** The agent is always somewhere between path[leg] and path[leg + 1]. */
   const leg = useRef(0)
   const initialised = useRef(false)
-  const wasMoving = useRef(false)
 
   useEffect(() => () => void presence.delete(def.id), [def.id])
 
-  useFrame(({ camera }, dt) => {
+  useFrame(({ camera, size }, dt) => {
     const g = root.current
     if (!g) return
     const last = path.length - 1
@@ -100,11 +86,6 @@ export function AgentFigure({ def, state, index, pendingApprovals, selected, onS
     } else {
       g.rotation.y = lerpAngle(g.rotation.y, atWork ? desk.facing : lounge.facing, 0.12)
     }
-    if (moving !== wasMoving.current) {
-      wasMoving.current = moving
-      setWalking(moving)
-    }
-
     // Pose: walking swings limbs, sitting lowers the body, working puts both hands on the keyboard.
     const t = performance.now() / 1000
     const seated = !moving
@@ -146,14 +127,24 @@ export function AgentFigure({ def, state, index, pendingApprovals, selected, onS
 
     updatePresence(def.id, g.position.x, g.position.z, atDesk, typing)
 
-    // Name tags shrink with distance, but stay a sensible size when the camera is right up close.
-    if (tag.current) {
-      const scale = THREE.MathUtils.clamp(24 / camera.position.distanceTo(g.position), 0.55, 1.5)
-      tag.current.style.transform = `scale(${scale.toFixed(3)})`
+    // Float the name tag above the head. It shrinks with distance but stays a sensible
+    // size when the camera is right up close, and hides when the agent is behind the camera.
+    const tag = tagElements.get(def.id)
+    if (tag) {
+      tagPoint.set(g.position.x, (body.current?.position.y ?? 0.45) + 1.95, g.position.z)
+      const distance = camera.position.distanceTo(tagPoint)
+      tagPoint.project(camera)
+      const inView = tagPoint.z > -1 && tagPoint.z < 1
+      if (inView) {
+        const x = (tagPoint.x * 0.5 + 0.5) * size.width
+        const y = (-tagPoint.y * 0.5 + 0.5) * size.height
+        const scale = THREE.MathUtils.clamp(24 / distance, 0.55, 1.5)
+        tag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%) scale(${scale.toFixed(3)})`
+      }
+      tag.style.visibility = inView ? 'visible' : 'hidden'
+      tag.classList.toggle('walking', moving)
     }
   })
-
-  const icon = walking ? ACTIVITY_ICON.walking : pendingApprovals > 0 ? '✋' : ACTIVITY_ICON[state.activity]
 
   return (
     <group
@@ -222,22 +213,12 @@ export function AgentFigure({ def, state, index, pendingApprovals, selected, onS
             <meshBasicMaterial color="#1b1f27" />
           </mesh>
         ))}
-        <Html position={[0, 1.95, 0]} center zIndexRange={[10, 0]}>
-          <div
-            ref={tag}
-            className={`agent-tag ${selected ? 'selected' : ''}`}
-            style={{ borderColor: def.colour }}
-            onClick={onSelect}
-          >
-            <span className="agent-tag-icon">{icon}</span>
-            <span className="agent-tag-name">{def.name}</span>
-            {pendingApprovals > 0 && <span className="agent-tag-badge">{pendingApprovals}</span>}
-          </div>
-        </Html>
       </group>
     </group>
   )
 }
+
+const tagPoint = new THREE.Vector3()
 
 /** Turn towards an angle the short way round, so agents never spin the long way. */
 function lerpAngle(from: number, to: number, t: number): number {
