@@ -6,7 +6,7 @@ import type { NewTaskInput, Settings } from '@shared/types'
 import { runDemoTask } from './demo'
 import { Orchestrator } from './orchestrator'
 import { runAgentTask } from './runner'
-import { clearApiKey, loadApiKey, loadState, saveApiKey, saveState } from './store'
+import { clearApiKey, initApiKey, loadApiKey, loadState, saveApiKey, saveState } from './store'
 
 /** Set AGENT_OFFICE_DEMO=1 to run with canned output and no API key. For development only. */
 const DEMO = process.env.AGENT_OFFICE_DEMO === '1'
@@ -43,7 +43,8 @@ function createWindow(): void {
   }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (!DEMO) await initApiKey()
   orchestrator = new Orchestrator({
     agents: AGENTS,
     load: loadState,
@@ -73,7 +74,7 @@ app.whenReady().then(() => {
     try {
       // Cheap check that the key works before saving it.
       await new Anthropic({ apiKey: trimmed }).models.list({ limit: 1 })
-      saveApiKey(trimmed)
+      await saveApiKey(trimmed)
       orchestrator.refresh()
       return { ok: true }
     } catch (err) {

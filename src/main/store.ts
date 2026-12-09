@@ -46,25 +46,38 @@ export function saveState(state: PersistedState): void {
 
 /**
  * The API key is encrypted with the operating system's keychain (Keychain on macOS,
- * DPAPI on Windows) and never leaves the main process.
+ * DPAPI on Windows) and never leaves the main process. It's decrypted once at start-up
+ * and kept in memory, so the rest of the app can ask for it without waiting.
  */
-export function saveApiKey(key: string): void {
-  if (!safeStorage.isEncryptionAvailable()) {
+let cachedKey: string | null = null
+
+/** Reads the saved key into memory. Call once, after the app is ready. */
+export async function initApiKey(): Promise<void> {
+  cachedKey = null
+  try {
+    if (!existsSync(keyFile())) return
+    const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(readFileSync(keyFile()))
+    cachedKey = result
+    // The system has a newer or stronger key, so store the API key again under that one.
+    if (shouldReEncrypt) writeFileSync(keyFile(), await safeStorage.encryptStringAsync(result))
+  } catch {
+    // An unreadable key file is treated as no key: the app asks for it again.
+  }
+}
+
+export async function saveApiKey(key: string): Promise<void> {
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) {
     throw new Error("Your system's secure storage isn't available, so the key can't be saved safely.")
   }
-  writeFileSync(keyFile(), safeStorage.encryptString(key))
+  writeFileSync(keyFile(), await safeStorage.encryptStringAsync(key))
+  cachedKey = key
 }
 
 export function loadApiKey(): string | null {
-  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY
-  try {
-    if (!existsSync(keyFile())) return null
-    return safeStorage.decryptString(readFileSync(keyFile()))
-  } catch {
-    return null
-  }
+  return process.env.ANTHROPIC_API_KEY || cachedKey
 }
 
 export function clearApiKey(): void {
   rmSync(keyFile(), { force: true })
+  cachedKey = null
 }
