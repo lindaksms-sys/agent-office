@@ -1,16 +1,9 @@
 import { useState } from 'react'
 import { AGENTS, getAgent } from '@shared/agents'
-import { latestOutput, pendingFollowUp } from '@shared/tasks'
-import type { Task, TaskStatus } from '@shared/types'
+import { boardColumns, latestOutput, pendingFollowUp } from '@shared/tasks'
+import type { Task } from '@shared/types'
 import { EMPTY_TASKS, useOffice } from '../store'
 import { FollowUpForm, TaskThread } from './FollowUp'
-
-const COLUMNS: { status: TaskStatus[]; title: string }[] = [
-  { status: ['backlog'], title: 'To do' },
-  { status: ['in-progress'], title: 'In progress' },
-  { status: ['awaiting-approval'], title: 'Needs your OK' },
-  { status: ['done', 'failed'], title: 'Done' }
-]
 
 function NewTaskForm() {
   const [title, setTitle] = useState('')
@@ -110,21 +103,16 @@ export function TaskBoard() {
     <div className="board">
       <NewTaskForm />
       <div className="columns">
-        {COLUMNS.map((col) => {
-          const items = tasks
-            .filter((t) => col.status.includes(t.status))
-            .sort((a, b) => b.updatedAt - a.updatedAt)
-          return (
-            <div key={col.title} className="column">
-              <h3>
-                {col.title} <span className="count">{items.length}</span>
-              </h3>
-              {items.map((t) => (
-                <TaskCard key={t.id} task={t} />
-              ))}
-            </div>
-          )
-        })}
+        {boardColumns(tasks).map((col) => (
+          <div key={col.title} className="column">
+            <h3>
+              {col.title} <span className="count">{col.tasks.length}</span>
+            </h3>
+            {col.tasks.map((t) => (
+              <TaskCard key={t.id} task={t} />
+            ))}
+          </div>
+        ))}
       </div>
     </div>
   )

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { useOffice } from '../store'
+import { MEETING_BOARD } from './layout'
 import { presence, type Presence } from './presence'
 
 export const HOME = {
@@ -21,6 +22,9 @@ const right = new THREE.Vector3()
 const UP = new THREE.Vector3(0, 1, 0)
 const ORIGIN = new THREE.Vector3()
 
+/** How far above eye level the camera sits when it looks at the meeting room board. */
+const BOARD_TILT = THREE.MathUtils.degToRad(13)
+
 /** The agent panel covers this much of the left of the view, so the agent is centred in what's left. */
 const PANEL_WIDTH = 392
 
@@ -36,6 +40,7 @@ function focusPoint(p: Presence, out: THREE.Vector3): THREE.Vector3 {
 export function CameraRig() {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera
   const size = useThree((s) => s.size)
+  const get = useThree((s) => s.get)
   const controls = useThree((s) => s.controls) as unknown as Controls | null
   const selected = useOffice((s) => s.selectedAgent)
   const request = useOffice((s) => s.cameraRequest)
@@ -60,6 +65,19 @@ export function CameraRig() {
       flight.current = { offset: HOME.position.clone().sub(HOME.target), target: HOME.target.clone() }
       return
     }
+    if (request.view === 'board') {
+      // Face the meeting room screen from far enough back that all of it fits, whatever the window's shape.
+      const { width, height } = get().size
+      const half = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)
+      const fitHeight = MEETING_BOARD.height / 2 / half
+      const fitWidth = MEETING_BOARD.width / 2 / (half * (width / height))
+      const distance = Math.max(fitHeight, fitWidth) * 1.18
+      flight.current = {
+        offset: new THREE.Vector3(-Math.cos(BOARD_TILT) * distance, Math.sin(BOARD_TILT) * distance, 0),
+        target: new THREE.Vector3(MEETING_BOARD.x, MEETING_BOARD.y, MEETING_BOARD.z)
+      }
+      return
+    }
     const id = useOffice.getState().selectedAgent
     const p = id ? presence.get(id) : undefined
     if (!p || !controls) return
@@ -72,7 +90,7 @@ export function CameraRig() {
       if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1)
       flight.current = { offset: dir.normalize().multiplyScalar(5).setY(3.6), target: null }
     }
-  }, [request, camera, controls])
+  }, [request, camera, controls, get])
 
   // Grabbing the view with the mouse cancels a flight, so the camera never fights the user.
   useEffect(() => {

@@ -1,4 +1,20 @@
-import type { FollowUp, Task } from './types'
+import type { FollowUp, Task, TaskStatus } from './types'
+
+/** The columns of the task board, in order. The sidebar and the meeting room screen both use them. */
+export const BOARD_COLUMNS: { status: TaskStatus[]; title: string }[] = [
+  { status: ['backlog'], title: 'To do' },
+  { status: ['in-progress'], title: 'In progress' },
+  { status: ['awaiting-approval'], title: 'Needs your OK' },
+  { status: ['done', 'failed'], title: 'Done' }
+]
+
+/** Every task sorted into its board column, most recently changed first. */
+export function boardColumns(tasks: Task[]): { title: string; tasks: Task[] }[] {
+  return BOARD_COLUMNS.map((col) => ({
+    title: col.title,
+    tasks: tasks.filter((t) => col.status.includes(t.status)).sort((a, b) => b.updatedAt - a.updatedAt)
+  }))
+}
 
 /** The follow-up the agent still has to answer, if there is one. */
 export function pendingFollowUp(task: Task): FollowUp | null {
