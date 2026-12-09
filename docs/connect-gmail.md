@@ -44,7 +44,8 @@ Step 5 matters. While the app is in "Testing", Google signs you out every seven 
 
 1. Open **Clients** in the menu on the left and press **Create client**.
 2. **Application type:** choose **Desktop app**. Any name will do.
-3. Press **Create**. Google shows a **Client ID** and a **Client secret**. Copy both now, because the secret may not be shown again.
+3. Leave **Use this client for an AI-powered agent** unticked. Google means that for apps where the AI itself acts on your account. Here the agents only write the draft, and the email is sent by your own click on Approve.
+4. Press **Create**. Google shows a **Client ID** and a **Client secret**. Copy both now, because the secret may not be shown again.
 
 ### 5. Sign in from Agent Office
 
