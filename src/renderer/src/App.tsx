@@ -1,0 +1,84 @@
+import { useEffect } from 'react'
+import { AGENTS } from '@shared/agents'
+import { Approvals } from './components/Approvals'
+import { AgentPanel } from './components/AgentPanel'
+import { ApiKeyForm, SettingsPanel } from './components/SettingsPanel'
+import { TaskBoard } from './components/TaskBoard'
+import { OfficeScene } from './scene/OfficeScene'
+import { useOffice } from './store'
+
+export default function App() {
+  const snap = useOffice((s) => s.snap)
+  const setSnap = useOffice((s) => s.setSnap)
+  const tab = useOffice((s) => s.tab)
+  const setTab = useOffice((s) => s.setTab)
+  const selected = useOffice((s) => s.selectedAgent)
+  const select = useOffice((s) => s.select)
+
+  useEffect(() => {
+    void window.office.getSnapshot().then(setSnap)
+    return window.office.onSnapshot(setSnap)
+  }, [setSnap])
+
+  const pending = snap?.approvals.filter((a) => a.status === 'pending').length ?? 0
+  const busy = snap?.agents.filter((a) => a.taskId).length ?? 0
+
+  return (
+    <div className="app">
+      <main className="stage">
+        <OfficeScene />
+        <div className="hud">
+          <div className="roster">
+            {AGENTS.map((a) => {
+              const st = snap?.agents.find((s) => s.id === a.id)
+              return (
+                <button
+                  key={a.id}
+                  className={`roster-chip ${selected === a.id ? 'active' : ''}`}
+                  onClick={() => select(a.id)}
+                  title={st?.status}
+                >
+                  <span className={`dot ${st?.taskId ? 'busy' : ''}`} style={{ background: a.colour }} />
+                  {a.name}
+                  <span className="muted small">{a.role}</span>
+                </button>
+              )
+            })}
+          </div>
+          <div className="muted small">
+            {busy} working · {AGENTS.length - busy} resting · click an agent to see what they're doing
+          </div>
+        </div>
+        <AgentPanel />
+        {snap && !snap.settings.hasApiKey && (
+          <div className="onboarding">
+            <h2>Welcome to Agent Office</h2>
+            <p>
+              Your team runs on Claude. Add your Anthropic API key to get them to work. It's stored encrypted on this
+              computer only.
+            </p>
+            <ApiKeyForm />
+          </div>
+        )}
+      </main>
+      <section className="sidebar">
+        <nav className="tabs">
+          <button className={tab === 'board' ? 'active' : ''} onClick={() => setTab('board')}>
+            Task board
+          </button>
+          <button className={tab === 'approvals' ? 'active' : ''} onClick={() => setTab('approvals')}>
+            Approvals {pending > 0 && <span className="badge">{pending}</span>}
+          </button>
+          <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>
+            Settings
+          </button>
+        </nav>
+        <div className="tab-body">
+          {tab === 'board' && <TaskBoard />}
+          {tab === 'approvals' && <Approvals />}
+          {tab === 'settings' && <SettingsPanel />}
+        </div>
+      </section>
+    </div>
+  )
+}

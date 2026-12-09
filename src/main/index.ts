@@ -1,0 +1,93 @@
+import { app, BrowserWindow, clipboard, ipcMain, shell } from 'electron'
+import { join } from 'node:path'
+import Anthropic from '@anthropic-ai/sdk'
+import { AGENTS } from '@shared/agents'
+import type { NewTaskInput, Settings } from '@shared/types'
+import { Orchestrator } from './orchestrator'
+import { runAgentTask } from './runner'
+import { clearApiKey, loadApiKey, loadState, saveApiKey, saveState } from './store'
+
+let win: BrowserWindow | null = null
+let orchestrator: Orchestrator
+
+function createWindow(): void {
+  win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1100,
+    minHeight: 700,
+    title: 'Agent Office',
+    backgroundColor: '#0f1115',
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  })
+
+  // Open links (e.g. research sources) in the user's browser, never inside the app.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  if (process.env.ELECTRON_RENDERER_URL) {
+    void win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  } else {
+    void win.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+}
+
+app.whenReady().then(() => {
+  orchestrator = new Orchestrator({
+    agents: AGENTS,
+    load: loadState,
+    save: saveState,
+    getApiKey: loadApiKey,
+    run: runAgentTask,
+    onChange: (snap) => win?.webContents.send('office:snapshot', snap)
+  })
+
+  ipcMain.handle('office:get-snapshot', () => orchestrator.snapshot())
+  ipcMain.handle('office:create-task', (_e, input: NewTaskInput) => {
+    orchestrator.createTask(input)
+  })
+  ipcMain.handle('office:delete-task', (_e, id: string) => orchestrator.deleteTask(id))
+  ipcMain.handle('office:retry-task', (_e, id: string) => orchestrator.retryTask(id))
+  ipcMain.handle('office:decide-approval', (_e, id: string, approve: boolean) => orchestrator.decideApproval(id, approve))
+  ipcMain.handle('office:update-settings', (_e, patch: Partial<Omit<Settings, 'hasApiKey'>>) =>
+    orchestrator.updateSettings(patch)
+  )
+  ipcMain.handle('office:copy-text', (_e, text: string) => clipboard.writeText(text))
+  ipcMain.handle('office:clear-api-key', () => {
+    clearApiKey()
+    orchestrator.refresh()
+  })
+  ipcMain.handle('office:set-api-key', async (_e, key: string) => {
+    const trimmed = key.trim()
+    try {
+      // Cheap check that the key works before saving it.
+      await new Anthropic({ apiKey: trimmed }).models.list({ limit: 1 })
+      saveApiKey(trimmed)
+      orchestrator.refresh()
+      return { ok: true }
+    } catch (err) {
+      const message = err instanceof Anthropic.AuthenticationError ? "That key wasn't accepted." : (err as Error).message
+      return { ok: false, error: message }
+    }
+  })
+
+  createWindow()
+  orchestrator.schedule()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('before-quit', () => orchestrator?.stopAll())
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
