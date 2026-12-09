@@ -1,8 +1,9 @@
 import { Canvas } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { AGENTS } from '@shared/agents'
-import { pendingApprovalsFor, useOffice } from '../store'
+import { useOffice } from '../store'
 import { AgentFigure } from './AgentFigure'
+import { AgentTags } from './AgentTags'
 import { CameraRig, HOME } from './CameraRig'
 import { Office } from './Office'
 
@@ -22,51 +23,53 @@ export function OfficeScene() {
   }
 
   return (
-    <Canvas
-      shadows
-      camera={{ position: HOME.position.toArray(), fov: 45, near: 0.1 }}
-      onPointerMissed={() => select(null)}
-      dpr={[1, 2]}
-    >
-      <color attach="background" args={['#0f1115']} />
-      <hemisphereLight args={['#eaf3ff', '#b9a68f', 0.85]} />
-      <directionalLight
-        position={[-6, 16, 8]}
-        intensity={1.6}
-        castShadow
-        shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-19}
-        shadow-camera-right={19}
-        shadow-camera-top={14}
-        shadow-camera-bottom={-14}
-      />
-      <Office deskGlow={deskGlow} deskOwner={deskOwner} deskOwnerId={deskOwnerId} />
-      {snap &&
-        AGENTS.map((def, i) => {
-          const state = snap.agents.find((a) => a.id === def.id)
-          if (!state) return null
-          return (
-            <AgentFigure
-              key={def.id}
-              def={def}
-              state={state}
-              index={i}
-              pendingApprovals={pendingApprovalsFor(snap, def.id)}
-              selected={selected === def.id}
-              onSelect={() => select(def.id)}
-            />
-          )
-        })}
-      <OrbitControls
-        makeDefault
-        target={HOME.target.toArray()}
-        maxPolarAngle={Math.PI / 2.3}
-        minDistance={2}
-        maxDistance={48}
-        zoomToCursor
-        enableDamping
-      />
-      <CameraRig />
-    </Canvas>
+    <>
+      <Canvas
+        shadows
+        camera={{ position: HOME.position.toArray(), fov: 45, near: 0.1 }}
+        onPointerMissed={() => select(null)}
+        dpr={[1, 2]}
+      >
+        <color attach="background" args={['#0f1115']} />
+        <hemisphereLight args={['#eaf3ff', '#b9a68f', 0.85]} />
+        <directionalLight
+          position={[-6, 16, 8]}
+          intensity={1.6}
+          castShadow
+          shadow-mapSize={[2048, 2048]}
+          shadow-camera-left={-19}
+          shadow-camera-right={19}
+          shadow-camera-top={14}
+          shadow-camera-bottom={-14}
+        />
+        <Office deskGlow={deskGlow} deskOwner={deskOwner} deskOwnerId={deskOwnerId} />
+        {snap &&
+          AGENTS.map((def, i) => {
+            const state = snap.agents.find((a) => a.id === def.id)
+            if (!state) return null
+            return (
+              <AgentFigure
+                key={def.id}
+                def={def}
+                state={state}
+                index={i}
+                selected={selected === def.id}
+                onSelect={() => select(def.id)}
+              />
+            )
+          })}
+        <OrbitControls
+          makeDefault
+          target={HOME.target.toArray()}
+          maxPolarAngle={Math.PI / 2.3}
+          minDistance={2}
+          maxDistance={48}
+          zoomToCursor
+          enableDamping
+        />
+        <CameraRig />
+      </Canvas>
+      <AgentTags />
+    </>
   )
 }
