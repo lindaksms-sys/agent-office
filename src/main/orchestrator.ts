@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { matchAgentForTags } from '@shared/agents'
+import { canFollowUp, pendingFollowUp } from '@shared/tasks'
 import type {
   AgentDefinition,
   AgentRuntimeState,
@@ -45,7 +46,12 @@ export class Orchestrator {
   constructor(private deps: OrchestratorDeps) {
     const state = deps.load()
     // Anything that was mid-flight when the app closed goes back on the board.
-    this.tasks = state.tasks.map((t) => (t.status === 'in-progress' ? { ...t, status: 'backlog', workedBy: null } : t))
+    // A follow-up stays with the agent who did the original work.
+    this.tasks = state.tasks
+      .map((t) => ({ ...t, followUps: t.followUps ?? [] }))
+      .map((t) =>
+        t.status === 'in-progress' ? { ...t, status: 'backlog', workedBy: pendingFollowUp(t) ? t.workedBy : null } : t
+      )
     this.approvals = state.approvals
     this.settings = state.settings
     for (const a of deps.agents) {
@@ -106,6 +112,7 @@ export class Orchestrator {
       tags: input.tags.map((t) => t.toLowerCase().trim()).filter(Boolean),
       status: 'backlog',
       output: '',
+      followUps: [],
       createdAt: this.now(),
       updatedAt: this.now()
     }
@@ -125,10 +132,37 @@ export class Orchestrator {
   }
 
   retryTask(id: string): void {
-    this.updateTask(id, { status: 'backlog', error: undefined, output: '', workedBy: null })
+    const task = this.tasks.find((t) => t.id === id)
+    if (!task) return
+    if (pendingFollowUp(task)) {
+      // Only the follow-up failed, so keep the earlier work and have the same agent try it again.
+      this.updateTask(id, { status: 'backlog', error: undefined })
+    } else {
+      this.updateTask(id, { status: 'backlog', error: undefined, output: '', followUps: [], workedBy: null })
+    }
     this.persist()
     this.emit(true)
     this.schedule()
+  }
+
+  /**
+   * Sends a finished task back to the agent who did it, with something more to do.
+   * The agent sees the brief, what it wrote before and every earlier follow-up.
+   */
+  followUpTask(id: string, text: string): boolean {
+    const ask = text.trim()
+    const task = this.tasks.find((t) => t.id === id)
+    if (!ask || !task || !canFollowUp(task)) return false
+    this.updateTask(id, {
+      status: 'backlog',
+      error: undefined,
+      followUps: [...task.followUps, { ask, reply: '', askedAt: this.now() }]
+    })
+    if (task.workedBy) this.setAgent(task.workedBy, {}, `You sent a follow-up on "${task.title}"`)
+    this.persist()
+    this.emit(true)
+    this.schedule()
+    return true
   }
 
   decideApproval(id: string, approve: boolean): void {
@@ -175,7 +209,9 @@ export class Orchestrator {
     for (const task of this.tasks) {
       if (task.status !== 'backlog') continue
       let agent: AgentDefinition | null = null
-      if (task.assignee) {
+      if (pendingFollowUp(task) && task.workedBy) {
+        agent = this.deps.agents.find((a) => a.id === task.workedBy) ?? null
+      } else if (task.assignee) {
         agent = this.deps.agents.find((a) => a.id === task.assignee) ?? null
       } else if (this.settings.autopilot) {
         const free = this.deps.agents.filter((a) => this.isFree(a.id))
@@ -194,11 +230,17 @@ export class Orchestrator {
   private async start(agent: AgentDefinition, task: Task, apiKey: string): Promise<void> {
     const controller = new AbortController()
     this.running.set(task.id, controller)
-    this.updateTask(task.id, { status: 'in-progress', workedBy: agent.id, output: '', error: undefined })
+    const followUp = !!pendingFollowUp(task)
+    // A follow-up keeps the earlier output; a fresh run starts from nothing.
+    this.updateTask(task.id, { status: 'in-progress', workedBy: agent.id, error: undefined, ...(followUp ? {} : { output: '' }) })
     this.setAgent(
       agent.id,
       { activity: 'thinking', taskId: task.id, status: `Starting "${task.title}"`, liveOutput: '' },
-      task.assignee ? `Picked up "${task.title}"` : `Spotted "${task.title}" on the board and took it on`
+      followUp
+        ? `Picked up your follow-up on "${task.title}"`
+        : task.assignee
+          ? `Picked up "${task.title}"`
+          : `Spotted "${task.title}" on the board and took it on`
     )
     this.persist()
     this.emit(true)
@@ -241,11 +283,23 @@ export class Orchestrator {
       )
       if (!this.tasks.some((t) => t.id === task.id)) return // deleted while running
       const pending = this.approvals.some((a) => a.taskId === task.id && a.status === 'pending')
-      this.updateTask(task.id, { status: pending ? 'awaiting-approval' : 'done', output: result.output })
+      if (followUp) {
+        const current = this.tasks.find((t) => t.id === task.id)
+        const followUps = (current?.followUps ?? []).map((f, i, all) =>
+          i === all.length - 1 ? { ...f, reply: result.output || '(No written reply.)' } : f
+        )
+        this.updateTask(task.id, { status: pending ? 'awaiting-approval' : 'done', followUps })
+      } else {
+        this.updateTask(task.id, { status: pending ? 'awaiting-approval' : 'done', output: result.output })
+      }
       this.setAgent(
         agent.id,
         { activity: 'resting', taskId: null, status: pending ? 'Waiting for your OK' : 'Having a coffee' },
-        pending ? `Finished "${task.title}" and is waiting for your OK` : `Finished "${task.title}"`
+        pending
+          ? `Finished "${task.title}" and is waiting for your OK`
+          : followUp
+            ? `Answered your follow-up on "${task.title}"`
+            : `Finished "${task.title}"`
       )
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)

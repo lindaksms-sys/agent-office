@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { pendingFollowUp, taskConversation } from '@shared/tasks'
 import type { AgentDefinition, Settings, Task } from '@shared/types'
 
 /** What the runner reports back while an agent works. */
@@ -77,18 +78,15 @@ async function runInner(
     tools.push({ type: 'web_search_20260318', name: 'web_search', max_uses: 8 })
   }
 
-  const messages: Anthropic.Beta.BetaMessageParam[] = [
-    {
-      role: 'user',
-      content: `Task: ${task.title}\n\n${task.brief || '(No extra brief given.)'}`
-    }
-  ]
+  // The brief on its own, or the whole conversation so far when this is a follow-up.
+  const messages: Anthropic.Beta.BetaMessageParam[] = taskConversation(task)
+  const followUp = !!pendingFollowUp(task)
 
   let output = ''
   let approvalsRequested = 0
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
-    cb.onStatus('thinking', turn === 0 ? 'Reading the brief' : 'Thinking about next steps')
+    cb.onStatus('thinking', turn > 0 ? 'Thinking about next steps' : followUp ? 'Reading your follow-up' : 'Reading the brief')
 
     const stream = client.beta.messages.stream(
       {

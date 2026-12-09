@@ -29,6 +29,15 @@ export interface AgentDefinition {
 
 export type TaskStatus = 'backlog' | 'in-progress' | 'awaiting-approval' | 'done' | 'failed'
 
+/** Something the user asked for after the agent finished, and the agent's answer. */
+export interface FollowUp {
+  /** What the user asked for. */
+  ask: string
+  /** The agent's answer. Empty until the agent has finished it. */
+  reply: string
+  askedAt: number
+}
+
 export interface Task {
   id: string
   title: string
@@ -40,6 +49,8 @@ export interface Task {
   tags: string[]
   status: TaskStatus
   output: string
+  /** Follow-ups sent after the first result, oldest first. They go back to the agent who did the work. */
+  followUps: FollowUp[]
   error?: string
   createdAt: number
   updatedAt: number
@@ -104,6 +115,8 @@ export interface OfficeApi {
   createTask(input: NewTaskInput): Promise<void>
   deleteTask(id: string): Promise<void>
   retryTask(id: string): Promise<void>
+  /** Send a follow-up on a finished task to the agent who did it. */
+  followUpTask(id: string, text: string): Promise<void>
   decideApproval(id: string, approve: boolean): Promise<void>
   setApiKey(key: string): Promise<{ ok: boolean; error?: string }>
   clearApiKey(): Promise<void>
