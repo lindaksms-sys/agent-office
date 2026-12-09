@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { AGENTS } from '../src/shared/agents'
 import {
   DESKS,
+  DOORS,
   LOUNGE,
   LOUNGE_SPOTS,
   ROOM,
   allWalls,
   deskSpot,
   loungeSpot,
+  passesThrough,
   route,
   segmentsCross,
   type Point
@@ -57,6 +59,45 @@ describe('floor plan', () => {
         for (const wall of walls) {
           expect(segmentsCross(step, wall), `${r.name}, step ${i}`).toBe(false)
         }
+      }
+    }
+  })
+
+  it('takes every agent through the break room door and their own cubicle gate', () => {
+    const breakRoom = DOORS.find((d) => d.id === 'break-room')!
+    for (const [l, lounge] of LOUNGE_SPOTS.entries()) {
+      for (const d of DESKS.keys()) {
+        const points = route(lounge, deskSpot(d))
+        const gate = DOORS.find((door) => door.desk === d)!
+        const uses = (door: typeof gate) => points.slice(1).filter((p, i) => passesThrough(door, points[i], p)).length
+        expect(uses(breakRoom), `lounge ${l} to desk ${d}, break room door`).toBe(1)
+        expect(uses(gate), `lounge ${l} to desk ${d}, cubicle gate`).toBe(1)
+      }
+    }
+  })
+
+  it('has a door for every gap in a wall', () => {
+    // Each cubicle front and each glass room leaves exactly one gap, and each gap has a door.
+    expect(DOORS.filter((d) => d.kind === 'swing')).toHaveLength(DESKS.length)
+    expect(DOORS.filter((d) => d.kind === 'slide')).toHaveLength(2)
+    const walls = allWalls()
+    for (const door of DOORS) {
+      const half = door.width / 2
+      const [x, z] = door.at
+      const opening =
+        door.along === 'x'
+          ? { from: [x, z - 0.5] as Point, to: [x, z + 0.5] as Point }
+          : { from: [x - 0.5, z] as Point, to: [x + 0.5, z] as Point }
+      // Walking straight through the middle of the doorway hits no wall...
+      for (const wall of walls) expect(segmentsCross(opening, wall), door.id).toBe(false)
+      // ...but a step just past either edge of the door does.
+      for (const side of [-1, 1]) {
+        const off = side * (half + 0.1)
+        const beside =
+          door.along === 'x'
+            ? { from: [x + off, z - 0.5] as Point, to: [x + off, z + 0.5] as Point }
+            : { from: [x - 0.5, z + off] as Point, to: [x + 0.5, z + off] as Point }
+        expect(walls.some((wall) => segmentsCross(beside, wall)), `${door.id} edge`).toBe(true)
       }
     }
   })

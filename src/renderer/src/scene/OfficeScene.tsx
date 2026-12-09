@@ -3,6 +3,7 @@ import { OrbitControls } from '@react-three/drei'
 import { AGENTS } from '@shared/agents'
 import { pendingApprovalsFor, useOffice } from '../store'
 import { AgentFigure } from './AgentFigure'
+import { CameraRig, HOME } from './CameraRig'
 import { Office } from './Office'
 
 export function OfficeScene() {
@@ -12,16 +13,18 @@ export function OfficeScene() {
 
   const deskGlow: (string | null)[] = []
   const deskOwner: (string | null)[] = []
+  const deskOwnerId: (string | null)[] = []
   for (const def of AGENTS) {
     const st = snap?.agents.find((a) => a.id === def.id)
     deskGlow[def.desk] = st?.taskId ? def.colour : null
     deskOwner[def.desk] = def.colour
+    deskOwnerId[def.desk] = def.id
   }
 
   return (
     <Canvas
       shadows
-      camera={{ position: [0, 29, 20], fov: 45 }}
+      camera={{ position: HOME.position.toArray(), fov: 45, near: 0.1 }}
       onPointerMissed={() => select(null)}
       dpr={[1, 2]}
     >
@@ -37,7 +40,7 @@ export function OfficeScene() {
         shadow-camera-top={14}
         shadow-camera-bottom={-14}
       />
-      <Office deskGlow={deskGlow} deskOwner={deskOwner} />
+      <Office deskGlow={deskGlow} deskOwner={deskOwner} deskOwnerId={deskOwnerId} />
       {snap &&
         AGENTS.map((def, i) => {
           const state = snap.agents.find((a) => a.id === def.id)
@@ -55,12 +58,15 @@ export function OfficeScene() {
           )
         })}
       <OrbitControls
-        target={[0, 0, 0.6]}
+        makeDefault
+        target={HOME.target.toArray()}
         maxPolarAngle={Math.PI / 2.3}
-        minDistance={8}
+        minDistance={2}
         maxDistance={48}
+        zoomToCursor
         enableDamping
       />
+      <CameraRig />
     </Canvas>
   )
 }

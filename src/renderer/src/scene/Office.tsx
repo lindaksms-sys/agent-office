@@ -1,5 +1,7 @@
 import { useMemo } from 'react'
 import * as THREE from 'three'
+import { Desk } from './Desk'
+import { Doors } from './Doors'
 import {
   BREAK_ROOM,
   CUBICLE,
@@ -166,101 +168,6 @@ function Partition({ seg }: { seg: Segment }) {
           <meshStandardMaterial color={C.metal} metalness={0.7} roughness={0.3} />
         </mesh>
       ))}
-    </group>
-  )
-}
-
-function Desk({ at, glow, owner }: { at: Point; glow: string | null; owner: string | null }) {
-  const [x, z] = at
-  return (
-    <group position={[x, 0, z]}>
-      {/* top */}
-      <mesh position={[0, 0.75, 0]} castShadow receiveShadow>
-        <boxGeometry args={[2.4, 0.05, 1.1]} />
-        <meshStandardMaterial color={C.deskTop} roughness={0.5} />
-      </mesh>
-      {/* legs and drawer unit */}
-      <mesh position={[-1.12, 0.37, 0]} castShadow>
-        <boxGeometry args={[0.05, 0.74, 1.0]} />
-        <meshStandardMaterial color={C.frame} metalness={0.6} roughness={0.4} />
-      </mesh>
-      <mesh position={[0.9, 0.36, 0]} castShadow>
-        <boxGeometry args={[0.5, 0.72, 0.9]} />
-        <meshStandardMaterial color="#dcd8d0" />
-      </mesh>
-      {/* monitor */}
-      <group position={[0, 0.78, -0.28]}>
-        <mesh position={[0, 0.02, 0]}>
-          <boxGeometry args={[0.32, 0.03, 0.2]} />
-          <meshStandardMaterial color={C.frame} />
-        </mesh>
-        <mesh position={[0, 0.22, 0]}>
-          <boxGeometry args={[0.05, 0.4, 0.05]} />
-          <meshStandardMaterial color={C.frame} />
-        </mesh>
-        <mesh position={[0, 0.55, 0]} castShadow>
-          <boxGeometry args={[1.2, 0.62, 0.04]} />
-          <meshStandardMaterial color="#101217" />
-        </mesh>
-        <mesh position={[0, 0.55, 0.022]}>
-          <planeGeometry args={[1.12, 0.54]} />
-          <meshStandardMaterial color={glow ?? '#1a1e26'} emissive={glow ?? '#000000'} emissiveIntensity={glow ? 1 : 0} />
-        </mesh>
-      </group>
-      {/* keyboard, mug, desk lamp */}
-      <mesh position={[0, 0.785, 0.15]}>
-        <boxGeometry args={[0.6, 0.02, 0.18]} />
-        <meshStandardMaterial color="#2b2f38" />
-      </mesh>
-      <mesh position={[0.6, 0.83, 0.15]} castShadow>
-        <cylinderGeometry args={[0.055, 0.045, 0.11, 14]} />
-        <meshStandardMaterial color={owner ?? C.white} />
-      </mesh>
-      <group position={[-0.9, 0.775, -0.3]}>
-        <mesh position={[0, 0.02, 0]}>
-          <cylinderGeometry args={[0.1, 0.1, 0.03, 16]} />
-          <meshStandardMaterial color={C.frame} />
-        </mesh>
-        <mesh position={[0, 0.22, 0]}>
-          <cylinderGeometry args={[0.015, 0.015, 0.4, 8]} />
-          <meshStandardMaterial color={C.frame} />
-        </mesh>
-        <mesh position={[0.06, 0.42, 0.04]} rotation={[0.4, 0, -0.4]}>
-          <coneGeometry args={[0.1, 0.14, 16, 1, true]} />
-          <meshStandardMaterial
-            color={glow ? '#ffe9b8' : '#2b2f38'}
-            emissive={glow ? '#ffd27a' : '#000000'}
-            emissiveIntensity={glow ? 1.2 : 0}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-      </group>
-      {/* name strip on the back partition, in the owner's colour */}
-      {owner && (
-        <mesh position={[0, 0.82, -CUBICLE.back + 0.05]}>
-          <boxGeometry args={[1.6, 0.1, 0.02]} />
-          <meshStandardMaterial color={owner} emissive={owner} emissiveIntensity={0.5} />
-        </mesh>
-      )}
-      {/* chair */}
-      <group position={[0, 0, 0.95]}>
-        <mesh position={[0, 0.48, 0]} castShadow>
-          <boxGeometry args={[0.55, 0.08, 0.55]} />
-          <meshStandardMaterial color="#20252f" />
-        </mesh>
-        <mesh position={[0, 0.85, 0.25]} castShadow>
-          <boxGeometry args={[0.52, 0.62, 0.06]} />
-          <meshStandardMaterial color="#20252f" />
-        </mesh>
-        <mesh position={[0, 0.24, 0]}>
-          <cylinderGeometry args={[0.04, 0.04, 0.44, 8]} />
-          <meshStandardMaterial color={C.metal} metalness={0.7} />
-        </mesh>
-        <mesh position={[0, 0.03, 0]}>
-          <cylinderGeometry args={[0.3, 0.3, 0.04, 16]} />
-          <meshStandardMaterial color={C.frame} metalness={0.7} />
-        </mesh>
-      </group>
     </group>
   )
 }
@@ -594,9 +501,11 @@ interface OfficeProps {
   deskGlow: (string | null)[]
   /** Colour of the agent who owns each desk, or null for spare cubicles. */
   deskOwner: (string | null)[]
+  /** Id of the agent who owns each desk, or null for spare cubicles. */
+  deskOwnerId: (string | null)[]
 }
 
-export function Office({ deskGlow, deskOwner }: OfficeProps) {
+export function Office({ deskGlow, deskOwner, deskOwnerId }: OfficeProps) {
   const partitions = useMemo(() => uniqueSegments(DESKS.flatMap((_, i) => cubicleWalls(i))), [])
   return (
     <group>
@@ -606,7 +515,13 @@ export function Office({ deskGlow, deskOwner }: OfficeProps) {
         <Partition key={i} seg={seg} />
       ))}
       {DESKS.map((d, i) => (
-        <Desk key={i} at={d} glow={deskGlow[i] ?? null} owner={deskOwner[i] ?? null} />
+        <Desk
+          key={i}
+          at={d}
+          glow={deskGlow[i] ?? null}
+          owner={deskOwner[i] ?? null}
+          ownerId={deskOwnerId[i] ?? null}
+        />
       ))}
       <BreakRoom />
       <MeetingRoom />
@@ -614,6 +529,7 @@ export function Office({ deskGlow, deskOwner }: OfficeProps) {
       {GLASS_WALLS.map((seg, i) => (
         <GlassWall key={i} seg={seg} />
       ))}
+      <Doors />
       <Plant at={[-14, -8]} />
       <Plant at={[-14, 8]} scale={1.1} />
       <Plant at={[-0.6, -7.8]} scale={1.1} />
