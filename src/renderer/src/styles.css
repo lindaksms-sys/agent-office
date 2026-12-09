@@ -171,3 +171,9 @@ textarea { resize: vertical; }
 .follow-up-form button { align-self: flex-end; }
 .tag.follow { background: rgba(217, 119, 87, 0.18); color: var(--accent); }
 .last-result .title { font-weight: 600; }
+.warn { color: var(--warn); }
+.connection .row { flex-wrap: wrap; }
+.copy-line { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.copy-line code { background: #0f1115; border-radius: 6px; padding: 3px 8px; color: var(--text); user-select: all; overflow-wrap: anywhere; }
+.copy-line button { padding: 2px 8px; font-size: 11px; }
+.delivery a { color: var(--accent); }

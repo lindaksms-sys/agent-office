@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { createServer } from 'node:http'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 const urlSafe = (bytes: Buffer) => bytes.toString('base64url')
@@ -20,6 +20,13 @@ export interface AuthRequest {
   extra?: Record<string, string>
   /** Opens the sign-in page in the user's browser. */
   open(url: string): void | Promise<void>
+  /**
+   * Where the service sends the user back to. By default a free port on 127.0.0.1 with no path, which
+   * Google accepts. Services that want the exact address registered in advance need a fixed one.
+   */
+  redirect?: { host: 'localhost'; port: number; path: string }
+  /** Leave out the PKCE values, for services whose ordinary sign-in doesn't accept them. */
+  noPkce?: boolean
   /** How long to wait for the user to finish signing in. */
   timeoutMs?: number
   signal?: AbortSignal
@@ -42,12 +49,34 @@ export async function requestAuthCode(req: AuthRequest): Promise<AuthCode> {
   const challenge = urlSafe(createHash('sha256').update(verifier).digest())
   const state = urlSafe(randomBytes(24))
 
+  const listen = (server: Server, port: number, host: string) =>
+    new Promise<void>((resolve, reject) => {
+      server.once('error', (err: NodeJS.ErrnoException) =>
+        reject(
+          err.code === 'EADDRINUSE'
+            ? new Error(`Another program is using port ${port} on this computer. Close it, or wait a minute, and try again.`)
+            : err
+        )
+      )
+      server.listen(port, host, resolve)
+    })
   const server = createServer()
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolve)
-  })
-  const redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  await listen(server, req.redirect?.port ?? 0, '127.0.0.1')
+  const servers = [server]
+  if (req.redirect) {
+    // "localhost" can mean the IPv6 address too, depending on the browser, so answer on both.
+    const v6 = createServer()
+    try {
+      await listen(v6, req.redirect.port, '::1')
+      servers.push(v6)
+    } catch {
+      // No IPv6 on this computer. The IPv4 one is enough.
+    }
+  }
+  const path = req.redirect?.path ?? '/'
+  const redirectUri = req.redirect
+    ? `http://localhost:${req.redirect.port}${path}`
+    : `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
   try {
     const code = new Promise<string>((resolve, reject) => {
@@ -56,10 +85,12 @@ export async function requestAuthCode(req: AuthRequest): Promise<AuthCode> {
         req.timeoutMs ?? 5 * 60_000
       )
       req.signal?.addEventListener('abort', () => reject(new Error('Sign-in was cancelled.')))
-      server.on('request', (incoming, res) => {
+      const answer = (incoming: IncomingMessage, res: ServerResponse) => {
         const url = new URL(incoming.url ?? '/', redirectUri)
+        // One answer and done: don't keep the browser's connection open for a server that's about to go.
+        res.setHeader('Connection', 'close')
         // Browsers also ask for things like /favicon.ico. Only the sign-in answer matters.
-        if (url.pathname !== '/' || (!url.searchParams.has('code') && !url.searchParams.has('error'))) {
+        if (url.pathname !== path || (!url.searchParams.has('code') && !url.searchParams.has('error'))) {
           res.writeHead(404).end()
           return
         }
@@ -79,7 +110,8 @@ export async function requestAuthCode(req: AuthRequest): Promise<AuthCode> {
         }
         res.end(page('Connected', 'You can close this tab and go back to Agent Office.'))
         resolve(got)
-      })
+      }
+      for (const s of servers) s.on('request', answer)
     })
 
     const url = new URL(req.authUrl)
@@ -90,14 +122,15 @@ export async function requestAuthCode(req: AuthRequest): Promise<AuthCode> {
       response_type: 'code',
       scope: req.scopes.join(' '),
       state,
-      code_challenge: challenge,
-      code_challenge_method: 'S256'
+      ...(req.noPkce ? {} : { code_challenge: challenge, code_challenge_method: 'S256' })
     }
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
     await req.open(url.toString())
     return { code: await code, verifier, redirectUri }
   } finally {
-    server.close()
-    server.closeAllConnections?.()
+    for (const s of servers) {
+      s.close()
+      s.closeAllConnections?.()
+    }
   }
 }
