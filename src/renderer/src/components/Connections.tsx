@@ -18,6 +18,8 @@ function KeyForm(props: {
   /** Shows a third box for a sign-in made on the service's own site, used instead of the browser sign-in. */
   tokenPlaceholder?: string
   tokenButton?: string
+  /** Hides the two key boxes and signs in with keys the app already holds. */
+  savedKeys?: boolean
 }) {
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
@@ -30,7 +32,9 @@ function KeyForm(props: {
     setBusy(true)
     setError(null)
     const pasted = props.tokenPlaceholder ? token.trim() : ''
-    const res = await window.office.connect(props.id, clientId, clientSecret, pasted || undefined)
+    const res = props.savedKeys
+      ? await window.office.connect(props.id, '', '', pasted || undefined)
+      : await window.office.connect(props.id, clientId, clientSecret, pasted || undefined)
     setBusy(false)
     if (res.ok) {
       setClientId('')
@@ -43,20 +47,24 @@ function KeyForm(props: {
 
   return (
     <form className="connect-form" onSubmit={connect}>
-      <input
-        placeholder={props.idPlaceholder}
-        value={clientId}
-        onChange={(e) => setClientId(e.target.value)}
-        autoComplete="off"
-        spellCheck={false}
-      />
-      <input
-        type="password"
-        placeholder={props.secretPlaceholder}
-        value={clientSecret}
-        onChange={(e) => setClientSecret(e.target.value)}
-        autoComplete="off"
-      />
+      {!props.savedKeys && (
+        <>
+          <input
+            placeholder={props.idPlaceholder}
+            value={clientId}
+            onChange={(e) => setClientId(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <input
+            type="password"
+            placeholder={props.secretPlaceholder}
+            value={clientSecret}
+            onChange={(e) => setClientSecret(e.target.value)}
+            autoComplete="off"
+          />
+        </>
+      )}
       {props.tokenPlaceholder && (
         <input
           type="password"
@@ -66,7 +74,7 @@ function KeyForm(props: {
           autoComplete="off"
         />
       )}
-      <button type="submit" disabled={!clientId.trim() || !clientSecret.trim() || busy}>
+      <button type="submit" disabled={(!props.savedKeys && (!clientId.trim() || !clientSecret.trim())) || busy}>
         {busy
           ? token.trim()
             ? 'Connecting…'
@@ -338,6 +346,91 @@ function FacebookConnection() {
   )
 }
 
+function InstagramConnection() {
+  const instagram = useConnection('instagram')
+  const facebook = useConnection('facebook')
+  const [useToken, setUseToken] = useState(false)
+
+  if (instagram?.connected) {
+    const profiles = instagram.choices ?? []
+    return (
+      <div className="connection">
+        <div className="connection-head">
+          <strong>Instagram</strong>
+          <span className="pill approved">Connected as @{instagram.account}</span>
+        </div>
+        <p className="muted small">
+          When you approve an Instagram post in Approvals and give it a picture, it's published on this account.
+          Agent Office can publish posts and see the account's name. It can't read your messages.
+        </p>
+        {profiles.length > 1 && (
+          <label className="row small">
+            <span className="muted">Post to</span>
+            <select value={instagram.choice} onChange={(e) => window.office.chooseAccount('instagram', e.target.value)}>
+              {profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <p className="muted small">
+          If your Meta app isn't published yet, only you can see these posts. See the Facebook Page guide for how to
+          publish it.
+        </p>
+        <button className="ghost danger" onClick={() => window.office.disconnect('instagram')}>
+          Disconnect Instagram
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="connection">
+      <div className="connection-head">
+        <strong>Instagram</strong>
+        <span className="pill">Not connected</span>
+      </div>
+      <p className="muted small">
+        Connect Instagram and the posts you approve are published on your account, each with a picture you give it.
+        Instagram is reached through your Facebook Page and the same Meta app, so set up the Facebook Page first.
+      </p>
+      <ol className="steps small">
+        <li>
+          In the Instagram app, switch your account to a business or creator account. It's free, under Settings,
+          Account type and tools.
+        </li>
+        <li>Link that Instagram account to your Facebook Page, in the Page's settings under Linked accounts.</li>
+        <li>
+          In your Meta app, add the use case "Manage messaging &amp; content on Instagram" and make sure it has the
+          permissions <code>instagram_basic</code> and <code>instagram_content_publish</code>.
+        </li>
+        <li>Sign in here, before you publish the Meta app, and tick both the Page and the Instagram account.</li>
+      </ol>
+      <p className="muted small">
+        <Link href={`${DOCS}/connect-instagram.md`}>Step by step guide with every click</Link>
+      </p>
+      <KeyForm
+        id="instagram"
+        savedKeys={!!facebook?.connected}
+        idPlaceholder="App ID (a long number)"
+        secretPlaceholder="App secret"
+        button={facebook?.connected ? 'Sign in with the same Meta app as your Page' : 'Sign in with Facebook for Instagram'}
+        tokenPlaceholder={useToken ? 'Access token from Graph API Explorer' : undefined}
+        tokenButton="Connect with this token"
+      />
+      <p className="muted small">
+        If Facebook shows "URL blocked", your Meta app is already published. The guide shows how to make an access
+        token for that case.{' '}
+        <button type="button" className="link" onClick={() => setUseToken((on) => !on)}>
+          {useToken ? 'Hide the token box' : 'Connect with an access token instead'}
+        </button>
+      </p>
+    </div>
+  )
+}
+
 export function Connections() {
   return (
     <section>
@@ -349,7 +442,8 @@ export function Connections() {
       <GmailConnection />
       <LinkedInConnection />
       <FacebookConnection />
-      <p className="muted small">Instagram and website publishing are on the way.</p>
+      <InstagramConnection />
+      <p className="muted small">Website publishing is on the way.</p>
     </section>
   )
 }

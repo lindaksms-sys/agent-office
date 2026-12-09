@@ -1,18 +1,13 @@
 import { app, safeStorage, shell } from 'electron'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { deliveryRoute, deliveryTarget } from '@shared/delivery'
+import { deliveryRoute, deliveryTarget, readyToDeliver } from '@shared/delivery'
 import { parseEmailDraft } from '@shared/email'
 import type { Approval, ConnectionId, ConnectionStatus } from '@shared/types'
-import {
-  connectFacebook,
-  connectFacebookWithToken,
-  NoPagesError,
-  postToFacebookPage,
-  selectedPage,
-  type FacebookAccount
-} from './facebook'
+import { connectFacebook, connectFacebookWithToken, postToFacebookPage, selectedPage, type FacebookAccount } from './facebook'
+import { NothingSharedError } from './meta'
 import { connectGmail, revokeGmail, sendGmail, type GmailAccount } from './gmail'
+import { connectInstagram, connectInstagramWithToken, postToInstagram, selectedProfile, type InstagramAccount } from './instagram'
 import { connectLinkedIn, LINKEDIN_EXPIRED, postToLinkedIn, type LinkedInAccount } from './linkedin'
 
 /** Everything secret about connected accounts. Only ever on disk encrypted, and never sent to the window. */
@@ -20,6 +15,7 @@ interface Secrets {
   gmail?: GmailAccount
   linkedin?: LinkedInAccount
   facebook?: FacebookAccount
+  instagram?: InstagramAccount
 }
 
 const file = () => join(app.getPath('userData'), 'connections.bin')
@@ -68,27 +64,39 @@ export function connectionStatuses(): ConnectionStatus[] {
       ...(secrets.facebook
         ? { choices: secrets.facebook.pages.map((p) => ({ id: p.id, name: p.name })), choice: secrets.facebook.pageId }
         : {})
+    },
+    {
+      id: 'instagram',
+      connected: !!secrets.instagram,
+      account: (secrets.instagram && selectedProfile(secrets.instagram)?.username) ?? '',
+      ...(secrets.instagram
+        ? {
+            choices: secrets.instagram.profiles.map((p) => ({ id: p.id, name: `@${p.username}` })),
+            choice: secrets.instagram.profileId
+          }
+        : {})
     }
   ]
 }
 
 const openInBrowser = (url: string) => shell.openExternal(url)
 
-/** Set when a Facebook sign-in came back with no Pages, so the next try also asks for the business portfolio. */
-let facebookNeedsBusiness = false
+/** Set when a Meta sign-in came back with no Pages, so the next try for that account also asks for the business portfolio. */
+const needsBusiness = new Set<ConnectionId>()
 
-async function signInToFacebook(keys: { clientId: string; clientSecret: string }, token?: string): Promise<FacebookAccount> {
-  if (token) return connectFacebookWithToken(keys, token)
+/** Runs a Facebook or Instagram sign-in, widening what's asked for once if Facebook shared no Pages at all. */
+async function signInToMeta<T>(id: ConnectionId, signIn: (withBusiness: boolean) => Promise<T>): Promise<T> {
+  const withBusiness = needsBusiness.has(id)
   try {
-    const account = await connectFacebook(keys, openInBrowser, { withBusiness: facebookNeedsBusiness })
-    facebookNeedsBusiness = false
+    const account = await signIn(withBusiness)
+    needsBusiness.delete(id)
     return account
   } catch (err) {
-    if (!(err instanceof NoPagesError)) throw err
-    if (facebookNeedsBusiness) {
+    if (!(err instanceof NothingSharedError) || !err.noPages) throw err
+    if (withBusiness) {
       throw new Error(`${err.message} Check that you're an admin of the Page and that you ticked it when Facebook asked which Pages to share.`)
     }
-    facebookNeedsBusiness = true
+    needsBusiness.add(id)
     throw new Error(
       `${err.message} Press the sign-in button again. This time Facebook will also ask about your business portfolio, which is where it keeps some Pages. When it asks which Pages to share, tick yours.`
     )
@@ -100,19 +108,38 @@ async function signInToFacebook(keys: { clientId: string; clientSecret: string }
  * `token` is only for services where the user can make a sign-in on the service's own site instead.
  */
 export async function connectAccount(id: ConnectionId, clientId: string, clientSecret: string, token?: string): Promise<void> {
-  const keys = { clientId, clientSecret }
+  let keys = { clientId, clientSecret }
+  // Instagram goes through the same Meta app as the Facebook Page, so its keys can be reused.
+  if (id === 'instagram' && !clientId.trim() && !clientSecret.trim() && secrets.facebook) {
+    keys = { clientId: secrets.facebook.clientId, clientSecret: secrets.facebook.clientSecret }
+  }
   if (id === 'gmail') secrets = { ...secrets, gmail: await connectGmail(keys, openInBrowser) }
   else if (id === 'linkedin') secrets = { ...secrets, linkedin: await connectLinkedIn(keys, openInBrowser) }
-  else if (id === 'facebook') secrets = { ...secrets, facebook: await signInToFacebook(keys, token) }
-  else throw new Error("Agent Office doesn't know how to connect that yet.")
+  else if (id === 'facebook') {
+    const facebook = token
+      ? await connectFacebookWithToken(keys, token)
+      : await signInToMeta(id, (withBusiness) => connectFacebook(keys, openInBrowser, { withBusiness }))
+    secrets = { ...secrets, facebook }
+  } else if (id === 'instagram') {
+    const instagram = token
+      ? await connectInstagramWithToken(keys, token)
+      : await signInToMeta(id, (withBusiness) => connectInstagram(keys, openInBrowser, { withBusiness }))
+    secrets = { ...secrets, instagram }
+  } else {
+    throw new Error("Agent Office doesn't know how to connect that yet.")
+  }
   await save()
 }
 
 /** Picks which Page (or similar) a connection posts to, from the ones the sign-in covers. */
 export async function chooseAccount(id: ConnectionId, choice: string): Promise<void> {
-  if (id !== 'facebook' || !secrets.facebook) return
-  if (!secrets.facebook.pages.some((p) => p.id === choice)) return
-  secrets = { ...secrets, facebook: { ...secrets.facebook, pageId: choice } }
+  if (id === 'facebook' && secrets.facebook?.pages.some((p) => p.id === choice)) {
+    secrets = { ...secrets, facebook: { ...secrets.facebook, pageId: choice } }
+  } else if (id === 'instagram' && secrets.instagram?.profiles.some((p) => p.id === choice)) {
+    secrets = { ...secrets, instagram: { ...secrets.instagram, profileId: choice } }
+  } else {
+    return
+  }
   await save()
 }
 
@@ -136,7 +163,7 @@ export async function disconnect(id: ConnectionId): Promise<void> {
 
 /** True when an approved item can go straight out through a connected account. */
 export function canDeliver(approval: Approval): boolean {
-  return deliveryRoute(approval, connectionStatuses()) !== null
+  return readyToDeliver(approval, deliveryRoute(approval, connectionStatuses()))
 }
 
 /**
@@ -156,6 +183,10 @@ export async function deliver(approval: Approval, taskTitle: string): Promise<{ 
   if (route?.id === 'facebook' && secrets.facebook) {
     const link = await postToFacebookPage(secrets.facebook, approval.content)
     return { detail: `Posted on Facebook as ${route.account}`, ...(link ? { link } : {}) }
+  }
+  if (route?.id === 'instagram' && secrets.instagram) {
+    const link = await postToInstagram(secrets.instagram, approval.content, approval.imageUrl ?? '')
+    return { detail: `Posted on Instagram as @${route.account}`, ...(link ? { link } : {}) }
   }
   if (secrets.linkedin && deliveryTarget(approval) === 'linkedin') throw new Error(LINKEDIN_EXPIRED)
   throw new Error('The account this would go out through is no longer connected.')

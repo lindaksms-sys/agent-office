@@ -3,11 +3,10 @@ import {
   connectFacebook,
   connectFacebookWithToken,
   FACEBOOK_POST_LIMIT,
-  FACEBOOK_SIGNED_OUT,
-  NoPagesError,
   postToFacebookPage,
   type FacebookAccount
 } from '../src/main/connections/facebook'
+import { META_SIGNED_OUT, NothingSharedError } from '../src/main/connections/meta'
 import { approveLabel, deliveryRoute, deliveryTarget } from '../src/shared/delivery'
 import type { ConnectionStatus } from '../src/shared/types'
 
@@ -103,7 +102,7 @@ describe('Facebook Pages', () => {
 
   it('says so when Facebook shares no Pages, or none the user can post to', async () => {
     const none = connectFacebook(KEYS, browser(approve).open, { fetchImpl: facebook({ pages: [] }).fake })
-    await expect(none).rejects.toBeInstanceOf(NoPagesError)
+    await expect(none).rejects.toBeInstanceOf(NothingSharedError)
     await expect(none).rejects.toThrow("Facebook didn't share any Pages with Agent Office.")
     await expect(connectFacebook(KEYS, browser(approve).open, { fetchImpl: facebook({ pages: [READ_ONLY] }).fake })).rejects.toThrow(
       /can't create posts on the Page/
@@ -129,7 +128,7 @@ describe('Facebook Pages', () => {
     expect(calls[0].url.searchParams.get('fb_exchange_token')).toBe('pasted-user-token')
     await expect(connectFacebookWithToken(KEYS, 'two words', fake)).rejects.toThrow(/whole access token/)
     await expect(connectFacebookWithToken(KEYS, 'expired', facebook({ error: { at: 'long', code: 190, message: 'Session has expired' } }).fake)).rejects.toThrow(
-      FACEBOOK_SIGNED_OUT
+      META_SIGNED_OUT
     )
   })
 
@@ -163,8 +162,8 @@ describe('Facebook Pages', () => {
 
   it('explains what Facebook turned down, without repeating any sign-in details', async () => {
     const post = (code: number, message = 'Nope') => postToFacebookPage(account, 'Hello', facebook({ error: { at: 'post', code, message } }).fake)
-    await expect(post(190, 'Error validating access token: The session has been invalidated')).rejects.toThrow(FACEBOOK_SIGNED_OUT)
-    await expect(post(200, '(#200) Requires pages_manage_posts permission')).rejects.toThrow(/may not post to that Page/)
+    await expect(post(190, 'Error validating access token: The session has been invalidated')).rejects.toThrow(META_SIGNED_OUT)
+    await expect(post(200, '(#200) Requires pages_manage_posts permission')).rejects.toThrow(/isn't allowed to do that/)
     await expect(post(506, 'Duplicate status message')).rejects.toThrow(/same text twice/)
     await expect(post(368)).rejects.toThrow(/paused posting/)
     await expect(post(32)).rejects.toThrow(/limit/)
@@ -188,7 +187,7 @@ describe('where an approved Facebook item goes', () => {
 
   it('only copies anything that is not plainly a post for a Page', () => {
     for (const channel of ['Facebook message', 'Messenger', 'Facebook comment', 'Reply to a Facebook post', 'Facebook group post', 'Facebook story', 'Facebook ad', 'Facebook', 'Instagram post']) {
-      expect(deliveryTarget({ channel, destination: 'My Facebook Page' }), channel).toBeNull()
+      expect(deliveryTarget({ channel, destination: 'My Facebook Page' }) === 'facebook', channel).toBe(false)
     }
     expect(deliveryTarget({ channel: 'Facebook post', destination: 'My personal Facebook profile' })).toBeNull()
     expect(deliveryTarget({ channel: 'Facebook post', destination: 'Local bakers group' })).toBeNull()

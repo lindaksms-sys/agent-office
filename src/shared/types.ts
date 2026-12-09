@@ -102,6 +102,13 @@ export interface Approval {
   decidedAt?: number
   /** Set when an approved item goes out through a connected account. Missing when it was only copied. */
   delivery?: Delivery
+  /** The picture to post with it, as a public web address. The user adds this when approving. Instagram needs one. */
+  imageUrl?: string
+}
+
+/** What the user can add to an item at the moment they approve it. */
+export interface ApprovalExtras {
+  imageUrl?: string
 }
 
 /** How sending an approved item went. */
@@ -114,7 +121,7 @@ export interface Delivery {
   link?: string
 }
 
-export type ConnectionId = 'gmail' | 'linkedin' | 'facebook'
+export type ConnectionId = 'gmail' | 'linkedin' | 'facebook' | 'instagram'
 
 /** An outside account the user has connected, as the app's window sees it. Never includes keys or tokens. */
 export interface ConnectionStatus {
@@ -179,12 +186,13 @@ export interface OfficeApi {
   retryTask(id: string): Promise<void>
   /** Send a follow-up on a finished task to the agent who did it. */
   followUpTask(id: string, text: string): Promise<void>
-  decideApproval(id: string, approve: boolean): Promise<void>
-  /** Try again to send an approved item that failed to go out. */
-  retryDelivery(id: string): Promise<void>
+  decideApproval(id: string, approve: boolean, extras?: ApprovalExtras): Promise<void>
+  /** Try again to send an approved item that failed to go out, optionally with a different picture. */
+  retryDelivery(id: string, extras?: ApprovalExtras): Promise<void>
   /**
    * Opens the browser to sign in to an account with the user's own keys for that service. Where a
    * service offers it, a sign-in the user made on the service's own site can be passed as `token` instead.
+   * Instagram uses the same kind of keys as a Facebook Page: leave both empty to reuse the Page's.
    */
   connect(id: ConnectionId, clientId: string, clientSecret: string, token?: string): Promise<{ ok: boolean; error?: string }>
   /** Signs in again with the keys already saved, for sign-ins that run out. */

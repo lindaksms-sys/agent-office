@@ -104,8 +104,8 @@ There are two ways round it:
 ## If something else goes wrong
 
 - **"Facebook didn't recognise the App ID"** or **"the App secret":** copy both again from App settings, Basic.
-- **"Facebook says this app may not post to that Page":** one of the two permissions in step 2 is missing, or the Page wasn't ticked when you signed in. Fix that and connect again.
-- **"Facebook has signed Agent Office out of your Page":** this happens if you change your Facebook password or remove the app on Facebook. Connect again.
+- **"Facebook says this app isn't allowed to do that":** one of the two permissions in step 2 is missing, or the Page wasn't ticked when you signed in. Fix that and connect again.
+- **"Facebook has signed Agent Office out":** this happens if you change your Facebook password or remove the app on Facebook. Connect again.
 - **"Another program is using port 42814":** something else on your computer has taken that port. Close it, or restart your computer, and try again.
 - **Other people can't see a post:** the Meta app isn't published yet. See step 5.
 
