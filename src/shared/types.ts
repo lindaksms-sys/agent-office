@@ -33,6 +33,8 @@ export interface AgentDefinition {
    * in its written answer.
    */
   sendsOut?: boolean
+  /** Set for agents that draw the picture for a post. See shared/design.ts. */
+  designs?: boolean
 }
 
 export type TaskStatus = 'backlog' | 'in-progress' | 'awaiting-approval' | 'done' | 'failed'
@@ -114,6 +116,11 @@ export interface Approval {
   draftOnly?: boolean
   /** A picture or video from the user's computer to post with it. The file itself is kept by the main process. */
   media?: ApprovalMedia
+  /**
+   * A picture the agent drew to go with it, as SVG that has been through cleanDesign. It's turned into a
+   * PNG and becomes the media when the user approves, unless they attached a file of their own.
+   */
+  design?: string
 }
 
 /** What the app knows about a file attached to an approval. Never the file's path or contents. */
@@ -124,6 +131,8 @@ export interface ApprovalMedia {
   mime: string
   /** Size in bytes. */
   size: number
+  /** True when this is the agent's own picture, not a file the user picked. */
+  designed?: boolean
 }
 
 /** What the user can add to an item at the moment they approve it. */
@@ -235,6 +244,12 @@ export interface OfficeApi {
   removeMedia(approvalId: string): Promise<void>
   /** The attached picture as a data: address to show, or null for a video or when there isn't one. */
   mediaPreview(approvalId: string): Promise<string | null>
+  /** Makes the agent's picture, already turned into a PNG by the window, the file that goes out with the post. */
+  useDesign(approvalId: string, png: Uint8Array): Promise<{ ok: boolean; error?: string }>
+  /** Saves the agent's picture, as the PNG or JPEG the window made, wherever the user chooses. Gives back where it went, or null if they cancelled. */
+  saveDesign(approvalId: string, picture: Uint8Array): Promise<string | null>
+  /** Takes the agent's picture off the post for good. */
+  removeDesign(approvalId: string): Promise<void>
   /**
    * Opens the browser to sign in to an account with the user's own keys for that service. Where a
    * service offers it, a sign-in the user made on the service's own site can be passed as `token` instead.

@@ -85,7 +85,9 @@ Read the draft before you approve it. Once it's posted, editing or deleting it i
 
 Posts are text, on their own or with one picture. A web address in the text is posted as part of the text.
 
-To add a picture, click **Attach a picture** on the post in Approvals before you approve it and pick a JPEG, PNG or GIF of up to 10 MB from your computer. The post's words become the picture's caption.
+Sol designs a picture for each post, and it's posted with the words when you approve. On the post in Approvals you can click it to see it bigger, **Save a copy**, swap it with **Use my own** or **Remove** it.
+
+To use a picture of your own, click **Use my own** (or **Attach a picture** when there's no picture yet) and pick a JPEG, PNG or GIF of up to 10 MB from your computer. Either way, the post's words become the picture's caption.
 
 Videos aren't supported on Facebook yet, because Meta asks for a further permission (`publish_video`) that this sign-in doesn't request. Scheduling isn't supported either.
 

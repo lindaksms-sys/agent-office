@@ -238,6 +238,8 @@ export class Orchestrator {
       delete approval.media
       this.deps.dropMedia?.(id)
     }
+    // Nor is the picture its agent drew.
+    if (!approve) delete approval.design
     this.approvals = this.approvals.map((a) => (a.id === id ? approval : a))
     this.setAgent(
       approval.agentId,
@@ -278,7 +280,24 @@ export class Orchestrator {
     this.approvals = this.approvals.map((a) => {
       if (a.id !== id) return a
       const { media: _old, ...rest } = a
-      return media ? { ...rest, media: { kind: media.kind, name: media.name, mime: media.mime, size: media.size } } : rest
+      if (!media) return rest
+      const kept: ApprovalMedia = { kind: media.kind, name: media.name, mime: media.mime, size: media.size }
+      if (media.designed) kept.designed = true
+      return { ...rest, media: kept }
+    })
+    this.persist()
+    this.emit(true)
+    return true
+  }
+
+  /** Takes the agent's own picture off an item that hasn't gone out yet. */
+  removeDesign(id: string): boolean {
+    const approval = this.approvals.find((a) => a.id === id)
+    if (!approval?.design || approval.status !== 'pending') return false
+    this.approvals = this.approvals.map((a) => {
+      if (a.id !== id) return a
+      const { design: _gone, ...rest } = a
+      return rest
     })
     this.persist()
     this.emit(true)
@@ -308,6 +327,12 @@ export class Orchestrator {
       this.setDelivery(id, 'sent', detail, link, note)
       // It's out, so the stored copy of any attached file has done its job.
       if (approval.media) this.deps.dropMedia?.(id)
+      // The drawing it was made from isn't needed any more either, and it would only weigh the saved state down.
+      this.approvals = this.approvals.map((a) => {
+        if (a.id !== id || !a.design) return a
+        const { design: _used, ...rest } = a
+        return rest
+      })
       this.setAgent(approval.agentId, {}, `The ${what} to ${approval.destination} went out`)
       // Whoever was written to has now been contacted.
       const to = approval.destination.trim().toLowerCase()

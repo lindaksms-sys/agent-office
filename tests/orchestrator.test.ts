@@ -581,3 +581,69 @@ describe('a picture or video attached to a post', () => {
     expect(deleted.o.snapshot().approvals).toEqual([])
   })
 })
+
+describe("a picture the agent designed", () => {
+  const design = '<svg width="1200" height="1200" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1200"><rect width="1200" height="1200"/></svg>'
+  const post = { channel: 'LinkedIn post', destination: 'My LinkedIn profile', content: 'We shipped.', reason: 'The post', design }
+
+  async function waiting(opts: SetupOptions = {}) {
+    const made = setup({ requestApproval: true, approval: post, ...opts })
+    made.o.createTask({ title: 'Draft a post', brief: '', assignee: 'social', tags: [] })
+    made.release()
+    await flush()
+    return { ...made, id: made.o.snapshot().approvals[0].id }
+  }
+
+  it('waits on the item with the words and survives a save', async () => {
+    const { o, saved } = await waiting()
+    expect(o.snapshot().approvals[0].design).toBe(design)
+    expect((saved[saved.length - 1] as OfficeState).approvals[0].design).toBe(design)
+  })
+
+  it('can be taken off while the item waits, and only then', async () => {
+    const { o, id } = await waiting()
+    expect(o.removeDesign('no-such-approval')).toBe(false)
+    expect(o.removeDesign(id)).toBe(true)
+    expect(o.snapshot().approvals[0]).not.toHaveProperty('design')
+    expect(o.snapshot().approvals[0].content).toBe('We shipped.')
+    expect(o.removeDesign(id)).toBe(false)
+  })
+
+  it('is marked as the agent\'s own once it has been made into the file that goes out', async () => {
+    const { o, id } = await waiting()
+    const made = { kind: 'image', mime: 'image/png', name: 'Picture by Sol for LinkedIn post.png', size: 4321, designed: true } as const
+    expect(o.setApprovalMedia(id, made)).toBe(true)
+    expect(o.snapshot().approvals[0].media).toEqual(made)
+  })
+
+  // The stand-in account in these tests only sends emails, so the two sending cases go out as one.
+  const sendable = { ...post, channel: 'Email', destination: 'jo@example.com' }
+
+  it('is dropped from the saved state once the post is out', async () => {
+    const { o, id } = await waiting({ approval: sendable, deliver: () => 'Posted on LinkedIn' })
+    o.decideApproval(id, true)
+    await flush()
+    expect(o.snapshot().approvals[0].delivery?.state).toBe('sent')
+    expect(o.snapshot().approvals[0]).not.toHaveProperty('design')
+  })
+
+  it('is kept when sending fails, and when the post was only copied', async () => {
+    const failed = await waiting({ approval: sendable, deliver: () => new Error('No internet') })
+    failed.o.decideApproval(failed.id, true)
+    await flush()
+    expect(failed.o.snapshot().approvals[0].delivery?.state).toBe('failed')
+    expect(failed.o.snapshot().approvals[0].design).toBe(design)
+
+    const copied = await waiting()
+    copied.o.decideApproval(copied.id, true)
+    await flush()
+    expect(copied.o.snapshot().approvals[0].status).toBe('approved')
+    expect(copied.o.snapshot().approvals[0].design).toBe(design)
+  })
+
+  it('is dropped when the post is turned down', async () => {
+    const { o, id } = await waiting()
+    o.decideApproval(id, false)
+    expect(o.snapshot().approvals[0]).not.toHaveProperty('design')
+  })
+})

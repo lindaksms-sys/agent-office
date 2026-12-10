@@ -67,7 +67,11 @@ Read the draft before you approve it. Once it's posted, editing or deleting it i
 
 Posts are text of up to 3,000 characters, on their own or with one picture or one video.
 
-To add one, click **Attach a picture or video** on the post in Approvals before you approve it and pick a file from your computer. Pictures can be JPEG, PNG or GIF up to 10 MB. Videos need to be MP4 up to 200 MB, and LinkedIn asks for them to be between 3 seconds and 30 minutes long. You'll see the picture, or the video's name, on the post, with **Change** and **Remove** next to it. A video takes LinkedIn a little while to process, so approving one can take up to a minute.
+Sol designs a picture for each post, and it's posted with the words when you approve. On the post in Approvals you can click the picture to see it bigger, **Save a copy**, swap it with **Use my own**, or **Remove** it to post the words alone. To get a different design, send Sol a follow-up on the task, for example "use my brand colours, dark green and cream" or "make the headline shorter". Sol draws a fresh picture and puts the post up for approval again. These are drawn graphics, not photos, so for a photo use your own.
+
+![A LinkedIn post in Approvals with the picture Sol designed](designed-picture.png)
+
+To use a file of your own, click **Use my own** (or **Attach a picture or video** when there's no picture yet) and pick it from your computer. Pictures can be JPEG, PNG or GIF up to 10 MB. Videos need to be MP4 up to 200 MB, and LinkedIn asks for them to be between 3 seconds and 30 minutes long. You'll see the picture, or the video's name, on the post, with **Change** and **Remove** next to it. A video takes LinkedIn a little while to process, so approving one can take up to a minute.
 
 ![A LinkedIn post in Approvals with a picture attached](post-media.png)
 

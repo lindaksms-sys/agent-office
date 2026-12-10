@@ -1,16 +1,27 @@
 import { useEffect, useState } from 'react'
 import { getAgent } from '@shared/agents'
 import { parseBlogDraft } from '@shared/blog'
-import { approveLabel, deliveryRoute, isPictureLink, lapsedRoute } from '@shared/delivery'
+import { approveLabel, deliveryRoute, deliveryTarget, isPictureLink, lapsedRoute } from '@shared/delivery'
+import { designAddress } from '@shared/design'
 import { formatBytes, takesMedia, takesVideo } from '@shared/media'
 import type { Approval, ConnectionId } from '@shared/types'
+import { designToPng } from '../design'
 import { EMPTY_APPROVALS, EMPTY_CONNECTIONS, useOffice } from '../store'
 
-/** The picture or video that goes out with a post: attach one from this computer, see it, swap it or take it off. */
-function MediaRow({ approval, target }: { approval: Approval; target: ConnectionId }) {
+/**
+ * The picture or video that goes out with a post. It's either a file the user picked from this computer
+ * or a picture the agent drew. The user can look at it, swap it for their own, save a copy or take it off.
+ */
+function MediaRow({ approval, target, by }: { approval: Approval; target: ConnectionId | null; by: string }) {
   const media = approval.media
+  // The user's own file always wins over the agent's drawing.
+  const design = media ? undefined : approval.design
+  const canAttach = takesMedia(target)
+  const open = approval.status === 'pending'
   const [preview, setPreview] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [saved, setSaved] = useState('')
+  const [big, setBig] = useState(false)
 
   useEffect(() => {
     let current = true
@@ -30,32 +41,82 @@ function MediaRow({ approval, target }: { approval: Approval; target: Connection
     const result = await window.office.attachMedia(approval.id)
     if (result && !result.ok) setError(result.error ?? "That file couldn't be attached.")
   }
+  const saveCopy = async () => {
+    if (!design) return
+    setError('')
+    try {
+      // Instagram only takes JPEGs, so a copy meant for it is saved as one.
+      const where = await window.office.saveDesign(approval.id, await designToPng(design, deliveryTarget(approval) === 'instagram'))
+      if (where) setSaved(where)
+    } catch {
+      setError("That picture couldn't be saved.")
+    }
+  }
+
+  const shown = design ? designAddress(design) : preview
+  const about = design
+    ? canAttach
+      ? 'It goes out with the post.'
+      : target === 'instagram'
+        ? 'Instagram needs it online first. Save a copy, put it somewhere public and paste its link above.'
+        : 'Save a copy to post it yourself.'
+    : null
 
   return (
     <div className="media small">
-      {media ? (
+      {media || design ? (
         <>
-          {preview && <img src={preview} alt="The picture that will be posted" />}
+          {shown && (
+            <img
+              className={big ? 'big' : design ? 'design' : undefined}
+              src={shown}
+              alt="The picture that will be posted"
+              title={big ? 'Click to make it smaller' : 'Click to see it bigger'}
+              onClick={() => setBig(!big)}
+            />
+          )}
           <div className="media-about">
-            <span className="muted">{media.kind === 'video' ? 'Video' : 'Picture'} to post with it</span>
-            <span>
-              <strong>{media.name}</strong> <span className="muted">({formatBytes(media.size)})</span>
+            <span className="muted">
+              {design || media?.designed ? `Picture ${by} designed` : `${media?.kind === 'video' ? 'Video' : 'Picture'} to post with it`}
             </span>
+            {media && (
+              <span>
+                <strong>{media.name}</strong> <span className="muted">({formatBytes(media.size)})</span>
+              </span>
+            )}
+            {about && <span>{about}</span>}
             <span className="media-actions">
-              <button className="ghost" onClick={attach}>
-                Change
-              </button>
-              <button className="ghost" onClick={() => window.office.removeMedia(approval.id)}>
-                Remove
-              </button>
+              {canAttach && (
+                <button className="ghost" onClick={attach} title="Pick a file from this computer to go out with the post">
+                  {media ? 'Change' : 'Use my own'}
+                </button>
+              )}
+              {design && (
+                <button className="ghost" onClick={saveCopy} title="Saves it as a picture file on this computer">
+                  Save a copy
+                </button>
+              )}
+              {media && (
+                <button className="ghost" onClick={() => window.office.removeMedia(approval.id)}>
+                  Remove
+                </button>
+              )}
+              {design && open && (
+                <button className="ghost" onClick={() => window.office.removeDesign(approval.id)} title="Posts the words on their own">
+                  Remove
+                </button>
+              )}
             </span>
           </div>
         </>
       ) : (
-        <button className="ghost" onClick={attach} title="Pick a file from this computer to go out with the post">
-          {takesVideo(target) ? 'Attach a picture or video' : 'Attach a picture'}
-        </button>
+        canAttach && (
+          <button className="ghost" onClick={attach} title="Pick a file from this computer to go out with the post">
+            {takesVideo(target) ? 'Attach a picture or video' : 'Attach a picture'}
+          </button>
+        )
       )}
+      {saved && <span className="muted">Saved to {saved}</span>}
       {error && <span className="warn">{error}</span>}
     </div>
   )
@@ -81,8 +142,24 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   const isBlog = route?.id === 'website'
   const blog = isBlog ? parseBlogDraft(approval.content, task?.title ?? '') : null
 
+  // The picture the agent drew goes out with the post, unless the user attached a file of their own.
+  const sendsDesign = !!route && takesMedia(route.id) && !!approval.design && !approval.media
+  const withMedia = approval.media ? (approval.media.kind === 'video' ? 'video' : 'picture') : sendsDesign ? 'picture' : null
+  const by = agent?.name ?? 'the agent'
+  const [problem, setProblem] = useState('')
+
   const approveAsDraft = () => window.office.decideApproval(approval.id, true, { draftOnly: true })
   const approve = async () => {
+    setProblem('')
+    if (sendsDesign && approval.design) {
+      // Make the drawing into the PNG that gets posted. If that fails, nothing goes out half-done.
+      try {
+        const kept = await window.office.useDesign(approval.id, await designToPng(approval.design))
+        if (!kept.ok) return setProblem(kept.error ?? "The picture couldn't be prepared.")
+      } catch {
+        return setProblem(`The picture ${by} designed couldn't be prepared. Remove it or use your own, then approve again.`)
+      }
+    }
     if (!route) {
       await window.office.copyText(approval.content)
       setCopied(true)
@@ -126,7 +203,8 @@ function ApprovalCard({ approval }: { approval: Approval }) {
             </p>
           )}
           {needsPicture && pictureBox}
-          {route && takesMedia(route.id) && <MediaRow approval={approval} target={route.id} />}
+          {((route && takesMedia(route.id)) || approval.design) && <MediaRow approval={approval} target={route?.id ?? null} by={by} />}
+          {problem && <p className="warn small">{problem}</p>}
           {blog && route && (
             <dl className="blog-facts small">
               <dt className="muted">Title</dt>
@@ -146,7 +224,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
           <div className="row">
             <button
               onClick={approve}
-              title={going && approval.media ? `${going.hint}, with the ${approval.media.kind === 'video' ? 'video' : 'picture'}` : going?.hint}
+              title={going && withMedia ? `${going.hint}, with the ${withMedia}` : going?.hint}
               disabled={needsPicture && !pictureOk}
             >
               {going ? going.label : 'Approve and copy'}
@@ -182,7 +260,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
               {approval.delivery.state === 'failed' && (
                 <>
                   {needsPicture && pictureBox}
-                  {route && takesMedia(route.id) && <MediaRow approval={approval} target={route.id} />}
+                  {route && takesMedia(route.id) && <MediaRow approval={approval} target={route.id} by={by} />}
                   <button
                     onClick={() => window.office.retryDelivery(approval.id, needsPicture ? { imageUrl: picture.trim() } : undefined)}
                     disabled={needsPicture && !pictureOk}
@@ -196,10 +274,14 @@ function ApprovalCard({ approval }: { approval: Approval }) {
               )}
             </>
           ) : (
-            <span className={`pill ${approval.status}`}>
-              {approval.status === 'approved' ? 'Approved' : 'Turned down'}
-              {copied && ': copied to your clipboard, ready to paste'}
-            </span>
+            <>
+              <span className={`pill ${approval.status}`}>
+                {approval.status === 'approved' ? 'Approved' : 'Turned down'}
+                {copied && ': copied to your clipboard, ready to paste'}
+              </span>
+              {/* Copied, not sent: the picture is still here to save and post by hand. */}
+              {approval.status === 'approved' && approval.design && <MediaRow approval={approval} target={null} by={by} />}
+            </>
           )}
         </div>
       )}
@@ -220,7 +302,7 @@ export function Approvals() {
       <p className="muted">
         Agents never post or send anything on their own. Anything meant for the outside world lands here first.
         Approving an email sends it from your Gmail. Approving a LinkedIn, Facebook or Instagram post publishes it on
-        your profile, Page or account (with a picture or video if you attach one), and approving a blog post puts it on your website. That's once you've
+        your profile, Page or account (with the picture the agent designed, or a picture or video of your own), and approving a blog post puts it on your website. That's once you've
         connected them in Settings. Everything else is copied so you can paste it where it needs to go.
       </p>
       {pending.length === 0 && <div className="empty">Nothing waiting for your OK.</div>}
