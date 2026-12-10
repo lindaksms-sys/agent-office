@@ -32,6 +32,7 @@ Every agent runs on [Claude](https://www.anthropic.com/claude) using your own An
 - **Post to your own LinkedIn.** Connect LinkedIn with your own free LinkedIn keys and approved posts are published on your profile. [How to connect LinkedIn](docs/connect-linkedin.md).
 - **Post to your Facebook Page.** Connect a Page with your own free Meta app and approved posts are published on it. [How to connect a Facebook Page](docs/connect-facebook.md).
 - **Keep working with your computer off (beta).** In Settings, choose **On Anthropic's cloud** and your agents do their research and writing on Anthropic's servers, so a task carries on after you close the app or shut the lid. What they finish is waiting for you the next time you open it. Nothing is ever sent from there: posts and emails still only go out from this app, after your OK. [More below](#working-with-your-computer-off).
+- **Routines.** Give the team a task to start by itself, again and again: every day, every weekday or once a week, at a time you choose. With the team on Anthropic's cloud a routine starts on time even when your computer is off. [More below](#routines).
 - **Your team remembers.** Tell the team something once in the **Memory** tab, such as what your business does, your brand colours or a rule like "never use hashtags", and every agent reads it before each task. Agents also pick things up when you correct them or say "always", "never" or "from now on" in a brief or a follow-up. Those wait for your OK before they're used, unless you choose to have them kept straight away.
 - **Posts come with a picture.** Sol designs a graphic for each LinkedIn, Facebook and Instagram post: a headline card with simple shapes, drawn by the agent itself, so there's no image service to pay for and no extra key. You see it on the approval, can click it to look closer, save a copy, swap it for your own or take it off. It's a drawing, not a photo.
 - **Put a picture or video on a post.** Before you approve a LinkedIn or Facebook Page post you can attach a picture from your computer (JPEG, PNG or GIF, up to 10 MB), and on LinkedIn an MP4 video of up to 200 MB. It's published with the post.
@@ -91,7 +92,28 @@ Things to know:
 - Anthropic says hosted agents are switched on for every API account. If your key isn't allowed to use them, the task says so and you can switch back to **On this computer**.
 - Anthropic keeps each task's session (the brief, your memory notes, the leads list for the agents that use it and what the agent wrote) in your account until you delete it. You can see and delete sessions in the Anthropic Console.
 - On the cloud, the web search limit in Settings is something the agent is told to keep to. The spending cap is what stops a task.
-- Starting a task still needs the app open. Tasks that start by themselves on a schedule aren't built yet.
+- Starting a task by hand still needs the app open. For work that starts by itself, see [Routines](#routines).
+
+### Routines
+
+A routine is a task your team starts by itself at set times: "every weekday at 08:00, Leo finds five new leads", "every Monday at 09:00, Sol writes this week's LinkedIn post". Add one in the **Routines** tab with a name, a brief, who does it, how often and at what time. Each time it runs it shows up on the task board as its own task, named after the day. Anything meant to go out waits in Approvals as always.
+
+![The Routines tab with a routine running on Anthropic's cloud](docs/routines.png)
+
+Where a routine runs follows **Where your team works** in Settings:
+
+- **On this computer.** Routines start while the app is open. One whose time passed while the app was closed starts once when you next open it, however many times it missed.
+- **On Anthropic's cloud.** The app gives the schedule to Anthropic, which starts the work on time whether or not your computer is on. The agent does its research and writing there. The next time you open the app, each run is brought onto the task board and its last step is finished: leads are added, posts go into Approvals. The times are your computer's clock times, so "08:00" means 08:00 where you are.
+
+**Run now** starts a routine's task straight away. **Pause** stops it until you start it again. Times missed while paused aren't made up. **Delete** removes it and stops its schedule on Anthropic's side.
+
+Things to know:
+
+- A routine on the cloud spends from your API key by itself. Each run is held to **The most one task can spend** in Settings, $5 unless you change it. A daily routine that reaches its cap every day would cost that much a day, so start with one or two and look at what they cost in the Anthropic Console.
+- Routines on the cloud keep going while the app is closed. That's the point of them. It also means closing or uninstalling the app doesn't stop them. To stop one, pause or delete it in the app. Removing your API key in Settings pauses them all first. The key isn't removed if they can't be reached.
+- Each routine has a schedule and an agent of its own in your Anthropic account, named "Agent Office routine: " and its name. They're kept in step with the routine, your memory notes and your settings while the app is open.
+- A run that Anthropic couldn't start shows the reason on the routine.
+- The office keeps up to 20 routines.
 
 ## Getting started
 
@@ -134,6 +156,8 @@ src/
   main/runner.ts        talks to Claude (streaming, web search, approval requests)
   main/cloud.ts         runs a task on Anthropic's cloud instead and picks it back up after a restart
   main/agent-tools.ts   the agents' own tools, shared by both ways of running
+  main/routines.ts      keeps routines' schedules on Anthropic's cloud in step and brings their runs in
+  shared/routines.ts    how often a routine runs and when it's next due
   main/store.ts         saves tasks locally and keeps your key encrypted
   main/demo.ts          canned stand-in for Claude, used by demo mode
   renderer/             the React app and the 3D office (React Three Fiber)
@@ -146,6 +170,7 @@ src/
 - Agents can't send anything themselves. When they want to, they call a `request_approval` tool and the item waits in Approvals. Approving an email sends it through Gmail, approving a LinkedIn, Facebook or Instagram post publishes it on your profile, Page or account, and approving a blog post puts it on your website, when those accounts are connected. Anything else is copied to your clipboard so you can paste it where it needs to go. Sending is only ever started by your own click on Approve, and the code that sends lives in `src/main/connections/`. Memory notes are plain sentences kept in the app's own data file on your computer and sent to Claude with each task. A note an agent wants to keep is held for your OK by default, and agents are told never to save anything they read on a web page, so a page can't plant a standing instruction. Anything that looks like a password, key or card number is refused. A picture an agent designs arrives as a drawing (SVG). It's checked before it's kept: anything that isn't a plain drawing, such as scripts, links or files from outside, is turned away, and it's only ever shown as an image. A picture or video you attach to a post is copied into the app's own data folder, sent only with that post and deleted once the post is out or turned down.
 - Connected accounts use the standard browser sign-in for desktop apps (OAuth on a local port, with PKCE where the service supports it). Keys and sign-ins are encrypted with the operating system's keychain and never reach the app's window. Gmail is asked only for permission to send and to see your address. LinkedIn is asked only for permission to post and to see your name. Facebook is asked only for the Pages you choose to share and permission to post to them, and Instagram for permission to publish to the account linked to your Page. The website connection signs in as your site's own admin with your email and password, keeps the sign-in but never the password, and only adds blog posts as drafts for your site's own publish step to accept or turn down.
 - With **On Anthropic's cloud** chosen, each task runs as a session on [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) under your own key. The session gets web search (for the agents that have it) and the same `request_approval`, leads and memory tools as on your computer. Those tools are answered by this app, not by the cloud, so the session waits for the app to carry them out and nothing that touches your accounts or your lists happens anywhere else. The cloud container's own tools for running commands and reading or writing files are switched off on every session. The app also refuses any request to use one. Your account sign-ins are never sent there. The app keeps the session's id with the task, so after a restart it reads back what happened and carries on without doing anything twice.
+- A routine on the cloud is a [scheduled deployment](https://platform.claude.com/docs/en/managed-agents/scheduled-deployments) plus an agent that carries the same prompt and tools a task gets, with the spending cap copied onto every run. Its runs are ordinary cloud sessions, so the same rules hold: only web search is switched on. Approvals, leads and memory are answered by the app when it next opens. Your time zone's name is sent with the schedule so the times mean what you expect.
 - If a request is declined by Claude's safety checks, the API retries it on a suitable fallback model automatically.
 
 ## Adding an agent

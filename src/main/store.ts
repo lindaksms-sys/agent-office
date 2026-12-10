@@ -2,7 +2,17 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from 'node:path'
 import type { CloudSetup } from './cloud'
 import { host } from './host'
-import { DEFAULT_CLOUD_CAP, DEFAULT_SEARCH_LIMIT, type Approval, type Lead, type Settings, type Task, type TeamNote } from '@shared/types'
+import {
+  DEFAULT_CLOUD_CAP,
+  DEFAULT_SEARCH_LIMIT,
+  type Approval,
+  type Lead,
+  type Routine,
+  type RoutineCloud,
+  type Settings,
+  type Task,
+  type TeamNote
+} from '@shared/types'
 
 export interface PersistedState {
   tasks: Task[]
@@ -11,6 +21,10 @@ export interface PersistedState {
   notes: TeamNote[]
   /** What the app has set up on Anthropic's cloud. Missing until the first task runs there. */
   cloud?: CloudSetup
+  /** Tasks the team starts by itself at set times. Missing in files saved before routines existed. */
+  routines?: Routine[]
+  /** What deleted routines left on Anthropic's cloud, still to be cleared away there. */
+  routineLeftovers?: RoutineCloud[]
   settings: Omit<Settings, 'hasApiKey'>
 }
 
@@ -43,6 +57,8 @@ export function loadState(): PersistedState {
       leads: raw.leads ?? [],
       notes: raw.notes ?? [],
       ...(raw.cloud ? { cloud: raw.cloud } : {}),
+      routines: raw.routines ?? [],
+      ...(raw.routineLeftovers?.length ? { routineLeftovers: raw.routineLeftovers } : {}),
       settings: { ...DEFAULT_SETTINGS, ...(raw.settings ?? {}) }
     }
   } catch {

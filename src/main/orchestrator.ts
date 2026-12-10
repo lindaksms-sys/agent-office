@@ -4,6 +4,7 @@ import { blogNotes } from '@shared/blog'
 import { isPictureLink } from '@shared/delivery'
 import { sameLead } from '@shared/leads'
 import { cleanNote, NOTES_MAX, notesFor, sameNote } from '@shared/memory'
+import { cleanRoutine, isDue, ROUTINES_MAX, runDay, runTitle } from '@shared/routines'
 import { canFollowUp, pendingFollowUp } from '@shared/tasks'
 import { BLOG_RULES_LIMIT, CLOUD_CAPS, DEFAULT_CLOUD_CAP } from '@shared/types'
 import type {
@@ -16,7 +17,10 @@ import type {
   ConnectionStatus,
   Lead,
   LeadStatus,
+  NewRoutineInput,
   NewTaskInput,
+  Routine,
+  RoutineCloud,
   Settings,
   Task,
   TeamNote
@@ -35,7 +39,22 @@ export interface OfficeState {
   notes?: TeamNote[]
   /** What the app has set up on Anthropic's cloud. Missing until the first task runs there. */
   cloud?: CloudSetup
+  /** Tasks the team starts by itself at set times. Missing in files saved before routines existed. */
+  routines?: Routine[]
+  /** What deleted routines left on Anthropic's cloud, still to be cleared away there. */
+  routineLeftovers?: RoutineCloud[]
   settings: Omit<Settings, 'hasApiKey'>
+}
+
+/** A run of a routine that Anthropic's cloud started, as the app finds it afterwards. */
+export interface RoutineRun {
+  id: string
+  /** Where the work is. Missing when the run couldn't start. */
+  sessionId: string | null
+  /** When it started. */
+  at: number
+  /** Why it couldn't start, when it couldn't. */
+  error?: string
 }
 
 export interface OrchestratorDeps {
@@ -62,6 +81,13 @@ export interface OrchestratorDeps {
   deliver?(approval: Approval, taskTitle: string, notes: string): Promise<{ detail: string; link?: string; note?: string }>
   /** Throws away the stored copy of a file attached to an approval, once it's no longer needed. */
   dropMedia?(approvalId: string): void
+  /**
+   * True when something is keeping routines running on Anthropic's cloud while that's where the team works.
+   * Then the office leaves the timing to it. Otherwise routines are started here, while the office is open.
+   */
+  cloudSchedules?: boolean
+  /** Called after anything is saved, so whatever mirrors the office elsewhere can catch up. */
+  onSaved?(): void
 }
 
 const LOG_LIMIT = 40
@@ -82,6 +108,8 @@ export class Orchestrator {
   private leads: Lead[]
   private notes: TeamNote[]
   private cloud: CloudSetup
+  private routines: Routine[]
+  private routineLeftovers: RoutineCloud[]
   private settings: Omit<Settings, 'hasApiKey'>
   private runtime = new Map<string, AgentRuntimeState>()
   private running = new Map<string, AbortController>()
@@ -115,6 +143,8 @@ export class Orchestrator {
     this.leads = state.leads ?? []
     this.notes = state.notes ?? []
     this.cloud = state.cloud ?? { agents: {} }
+    this.routines = state.routines ?? []
+    this.routineLeftovers = state.routineLeftovers ?? []
     this.settings = state.settings
     for (const a of deps.agents) {
       this.runtime.set(a.id, { id: a.id, activity: 'resting', taskId: null, status: this.idleStatus(a.id), liveOutput: '', log: [] })
@@ -135,6 +165,7 @@ export class Orchestrator {
     return {
       agents: [...this.runtime.values()].map((r) => ({ ...r, log: [...r.log] })),
       tasks: this.tasks.map((t) => ({ ...t })),
+      routines: this.routines.map((r) => ({ ...r })),
       approvals: this.approvals.map((a) => ({ ...a })),
       leads: this.leads.map((l) => ({ ...l })),
       notes: this.notes.map((n) => ({ ...n })),
@@ -150,8 +181,11 @@ export class Orchestrator {
       leads: this.leads,
       notes: this.notes,
       ...(this.cloud.environmentId ? { cloud: this.cloud } : {}),
+      routines: this.routines,
+      ...(this.routineLeftovers.length > 0 ? { routineLeftovers: this.routineLeftovers } : {}),
       settings: this.settings
     })
+    this.deps.onSaved?.()
   }
 
   /** Batches updates so streaming text doesn't flood the renderer. */
@@ -423,12 +457,184 @@ export class Orchestrator {
   }
 
   updateSettings(patch: Partial<Omit<Settings, 'hasApiKey'>>): void {
+    const ranOn = this.settings.runsOn ?? 'computer'
     this.settings = { ...this.settings, ...patch }
     this.settings.blogRules = String(this.settings.blogRules ?? '').slice(0, BLOG_RULES_LIMIT)
     this.settings.memoryMode = this.settings.memoryMode === 'keep' ? 'keep' : 'ask'
     this.settings.runsOn = this.settings.runsOn === 'cloud' ? 'cloud' : 'computer'
     const cap = Number(this.settings.cloudCap)
     this.settings.cloudCap = (CLOUD_CAPS as readonly number[]).includes(cap) ? cap : DEFAULT_CLOUD_CAP
+    // Moving the team starts every routine's clock afresh, so nothing runs in both places for the same time.
+    if (this.settings.runsOn !== ranOn) this.routines = this.routines.map((r) => ({ ...r, dueFrom: this.now() }))
+    this.persist()
+    this.emit(true)
+    this.schedule()
+  }
+
+  // Routines: tasks the team starts by itself at set times.
+
+  addRoutine(input: NewRoutineInput): { ok: true } | { problem: string } {
+    const clean = cleanRoutine(input, this.deps.agents.map((a) => a.id))
+    if (typeof clean === 'string') return { problem: clean }
+    if (this.routines.length >= ROUTINES_MAX) {
+      return { problem: `That's the most routines the office keeps (${ROUTINES_MAX}). Delete one you no longer need first.` }
+    }
+    const now = this.now()
+    this.routines = [...this.routines, { id: randomUUID(), ...clean, on: true, createdAt: now, dueFrom: now }]
+    this.persist()
+    this.emit(true)
+    return { ok: true }
+  }
+
+  private patchRoutine(id: string, patch: Partial<Routine>): void {
+    this.routines = this.routines.map((r) => (r.id === id ? { ...r, ...patch } : r))
+  }
+
+  /** Pauses a routine or starts it again. Starting again counts from now: times missed while paused aren't made up. */
+  setRoutineOn(id: string, on: boolean): void {
+    if (!this.routines.some((r) => r.id === id)) return
+    this.patchRoutine(id, { on: !!on, ...(on ? { dueFrom: this.now(), trouble: undefined } : {}) })
+    this.persist()
+    this.emit(true)
+  }
+
+  deleteRoutine(id: string): void {
+    const routine = this.routines.find((r) => r.id === id)
+    if (!routine) return
+    this.routines = this.routines.filter((r) => r.id !== id)
+    // Its schedule on Anthropic's side has to be stopped too. Kept until that's been done.
+    if (routine.cloud) this.routineLeftovers = [...this.routineLeftovers, routine.cloud]
+    this.persist()
+    this.emit(true)
+  }
+
+  private startRoutineTask(routine: Routine, at: number, cloud?: { sessionId: string }): void {
+    const task: Task = {
+      id: randomUUID(),
+      title: runTitle(routine, at),
+      brief: routine.brief,
+      assignee: routine.agent,
+      // Work Anthropic's cloud has already started belongs to the routine's agent, who goes and picks it up.
+      workedBy: cloud ? routine.agent : null,
+      tags: [],
+      status: 'backlog',
+      output: '',
+      followUps: [],
+      routineId: routine.id,
+      ...(cloud ? { cloud: { sessionId: cloud.sessionId, handled: [], queued: 0 } } : {}),
+      createdAt: this.now(),
+      updatedAt: this.now()
+    }
+    this.tasks = [...this.tasks, task]
+  }
+
+  /** Starts a routine's task now, whatever the time. Its usual times aren't affected. */
+  runRoutineNow(id: string): void {
+    const routine = this.routines.find((r) => r.id === id)
+    if (!routine) return
+    this.startRoutineTask(routine, this.now())
+    this.patchRoutine(id, { lastRunAt: this.now() })
+    this.persist()
+    this.emit(true)
+    this.schedule()
+  }
+
+  /** True when routines are being started on Anthropic's cloud, so this computer leaves the timing alone. */
+  private routinesOnCloud(): boolean {
+    return !!this.deps.cloudSchedules && this.settings.runsOn === 'cloud'
+  }
+
+  /**
+   * Starts every routine whose time has come round, when the team works on this computer. Call it every
+   * minute or so. A routine whose time passed while the office was closed runs once, however many it missed.
+   */
+  fireDue(): void {
+    if (this.routinesOnCloud() || !this.deps.getApiKey()) return
+    const now = this.now()
+    const due = this.routines.filter((r) => isDue(r, now))
+    if (due.length === 0) return
+    for (const routine of due) {
+      this.startRoutineTask(routine, now)
+      this.patchRoutine(routine.id, { lastRunAt: now, dueFrom: now, trouble: undefined })
+    }
+    this.persist()
+    this.emit(true)
+    this.schedule()
+  }
+
+  /** What whoever keeps the routines going on Anthropic's cloud needs to know. */
+  routineState(): { routines: Routine[]; leftovers: RoutineCloud[]; setup: CloudSetup } {
+    return {
+      routines: this.routines.map((r) => ({ ...r })),
+      leftovers: [...this.routineLeftovers],
+      setup: { ...this.cloud, agents: { ...this.cloud.agents } }
+    }
+  }
+
+  saveCloudSetup(setup: CloudSetup): void {
+    this.cloud = setup
+    this.persist()
+  }
+
+  /** Notes what a routine has on Anthropic's cloud, or that it has nothing there any more. */
+  setRoutineCloud(id: string, cloud: RoutineCloud | undefined): void {
+    if (!this.routines.some((r) => r.id === id)) {
+      // Deleted while its schedule was being set up. Leave what was made to be cleared away.
+      if (cloud) this.routineLeftovers = [...this.routineLeftovers, cloud]
+    } else {
+      this.patchRoutine(id, { cloud })
+    }
+    this.persist()
+    this.emit()
+  }
+
+  setRoutineTrouble(id: string, trouble: string | undefined): void {
+    const routine = this.routines.find((r) => r.id === id)
+    if (!routine || routine.trouble === trouble) return
+    this.patchRoutine(id, { trouble })
+    this.persist()
+    this.emit()
+  }
+
+  /** A deleted routine's schedule has been stopped on Anthropic's side. */
+  dropRoutineLeftover(deploymentId: string): void {
+    this.routineLeftovers = this.routineLeftovers.filter((l) => l.deploymentId !== deploymentId)
+    this.persist()
+  }
+
+  /**
+   * Brings the runs Anthropic's cloud started for a routine onto the task board, oldest first. Each becomes
+   * a task whose work is already under way there. A run that's been brought in before is left alone.
+   */
+  takeRoutineRuns(id: string, runs: RoutineRun[]): void {
+    const routine = this.routines.find((r) => r.id === id)
+    if (!routine?.cloud) return
+    const fresh = runs.filter((run) => !routine.cloud!.seen.includes(run.id)).sort((a, b) => a.at - b.at)
+    if (fresh.length === 0) return
+    let trouble = routine.trouble
+    let paused = routine.cloud.paused
+    for (const run of fresh) {
+      if (run.sessionId) {
+        this.startRoutineTask(routine, run.at, { sessionId: run.sessionId })
+        trouble = undefined
+      } else {
+        trouble = `Anthropic couldn't start this on ${runDay(run.at)}: ${run.error || 'no reason given'}`
+        // Anthropic stops a schedule it can't start. Marked so it's switched back on at the next look.
+        paused = true
+      }
+    }
+    const latest = fresh[fresh.length - 1].at
+    this.patchRoutine(id, {
+      lastRunAt: Math.max(routine.lastRunAt ?? 0, latest),
+      dueFrom: Math.max(routine.dueFrom, latest),
+      trouble,
+      cloud: {
+        ...routine.cloud,
+        paused,
+        since: new Date(Math.max(Date.parse(routine.cloud.since) || 0, latest)).toISOString(),
+        seen: [...routine.cloud.seen, ...fresh.map((run) => run.id)].slice(-100)
+      }
+    })
     this.persist()
     this.emit(true)
     this.schedule()

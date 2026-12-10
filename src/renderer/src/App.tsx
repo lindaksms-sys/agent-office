@@ -4,6 +4,7 @@ import { Approvals } from './components/Approvals'
 import { AgentPanel } from './components/AgentPanel'
 import { Leads } from './components/Leads'
 import { Memory } from './components/Memory'
+import { Routines } from './components/Routines'
 import { ApiKeyForm, SettingsPanel } from './components/SettingsPanel'
 import { TaskBoard } from './components/TaskBoard'
 import { OfficeScene } from './scene/OfficeScene'
@@ -81,8 +82,8 @@ export default function App() {
       </main>
       <section className="sidebar">
         <nav className="tabs">
-          <button className={tab === 'board' ? 'active' : ''} onClick={() => setTab('board')}>
-            Task board
+          <button className={tab === 'board' ? 'active' : ''} onClick={() => setTab('board')} title="The task board">
+            Tasks
           </button>
           <button className={tab === 'leads' ? 'active' : ''} onClick={() => setTab('leads')}>
             Leads {newLeads > 0 && <span className="badge quiet">{newLeads}</span>}
@@ -93,6 +94,9 @@ export default function App() {
           <button className={tab === 'memory' ? 'active' : ''} onClick={() => setTab('memory')}>
             Memory {suggested > 0 && <span className="badge">{suggested}</span>}
           </button>
+          <button className={tab === 'routines' ? 'active' : ''} onClick={() => setTab('routines')}>
+            Routines
+          </button>
           <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>
             Settings
           </button>
@@ -102,6 +106,7 @@ export default function App() {
           {tab === 'leads' && <Leads />}
           {tab === 'approvals' && <Approvals />}
           {tab === 'memory' && <Memory />}
+          {tab === 'routines' && <Routines />}
           {tab === 'settings' && <SettingsPanel />}
         </div>
       </section>

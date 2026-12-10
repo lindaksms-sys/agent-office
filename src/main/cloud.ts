@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { leadsForAgent } from '@shared/leads'
 import { taskAsOneMessage } from '@shared/tasks'
-import type { AgentDefinition, Settings, Task, TeamNote } from '@shared/types'
+import type { AgentDefinition, Lead, Settings, Task, TeamNote } from '@shared/types'
 import { answerTool, systemFor, toolSpecs, toolStatus, type ToolSpec } from './agent-tools'
 import { DETACH, Detached } from './detach'
 import { friendlyError, READY_CHECK, READY_NOTE, runAgentTask, type RunCallbacks, type RunResult } from './runner'
@@ -79,6 +79,27 @@ export class CloudFailure extends Error {}
 /** Thrown when the app can't reach the work, which may be carrying on fine. Trying again picks it back up. */
 export class LostTouch extends Error {}
 
+/**
+ * The tools an agent has on Anthropic's cloud: its own, which the app answers, and web search for the agents
+ * that have it. Never the sandbox's command or file tools.
+ */
+export function cloudTools(tools: ToolSpec[], webSearch: boolean) {
+  return [
+    {
+      type: 'agent_toolset_20260401' as const,
+      default_config: { enabled: false },
+      configs: webSearch ? [{ name: 'web_search' as const, enabled: true, permission_policy: { type: 'always_allow' as const } }] : []
+    },
+    ...tools.map((tool) => ({ type: 'custom' as const, name: tool.name, description: tool.description, input_schema: tool.input_schema }))
+  ]
+}
+
+/** The spending cap in the shape Anthropic takes it: whole US cents, as text. */
+export const cloudBudget = (capDollars: number) => ({
+  type: 'limit' as const,
+  max_list_cost: { amount: String(Math.round(capDollars * 100)), currency: 'USD' as const }
+})
+
 /** Anthropic's real service, through the official SDK. */
 export function anthropicCloud(apiKey: string): CloudApi {
   const client = new Anthropic({ apiKey })
@@ -115,23 +136,13 @@ export function anthropicCloud(apiKey: string): CloudApi {
           id: s.agentId,
           model: { id: s.model, effort: s.effort },
           system: s.system,
-          tools: [
-            // Only web search, and only for agents that have it. Never the sandbox's command or file tools.
-            {
-              type: 'agent_toolset_20260401',
-              default_config: { enabled: false },
-              configs: s.webSearch ? [{ name: 'web_search', enabled: true, permission_policy: { type: 'always_allow' } }] : []
-            },
-            ...s.tools.map((tool) => ({ type: 'custom' as const, name: tool.name, description: tool.description, input_schema: tool.input_schema }))
-          ]
+          tools: cloudTools(s.tools, s.webSearch)
         },
         environment_id: s.environmentId,
         title: s.title,
         metadata: s.metadata,
         initial_events: [{ type: 'user.message', content: [{ type: 'text', text: s.message }] }],
-        ...(s.capDollars > 0
-          ? { budget: { type: 'limit' as const, max_list_cost: { amount: String(Math.round(s.capDollars * 100)), currency: 'USD' } } }
-          : {})
+        ...(s.capDollars > 0 ? { budget: cloudBudget(s.capDollars) } : {})
       })
       return session.id
     },
@@ -178,6 +189,23 @@ export function anthropicCloud(apiKey: string): CloudApi {
 /** Only one set-up at a time, so two agents starting together don't each make an environment. */
 let settingUp: Promise<unknown> = Promise.resolve()
 
+type SetupHooks = Pick<NonNullable<RunCallbacks['cloud']>, 'setup' | 'saveSetup'>
+
+async function environmentFor(api: Pick<CloudApi, 'findEnvironment' | 'createEnvironment'>, hooks: SetupHooks): Promise<string> {
+  const saved = hooks.setup().environmentId
+  if (saved) return saved
+  const environmentId = (await api.findEnvironment(ENVIRONMENT_NAME)) ?? (await api.createEnvironment(ENVIRONMENT_NAME))
+  hooks.saveSetup({ ...hooks.setup(), environmentId })
+  return environmentId
+}
+
+/** The environment every session runs in, made on first use. Takes its turn with anything else being set up. */
+export function ensureEnvironment(api: Pick<CloudApi, 'findEnvironment' | 'createEnvironment'>, hooks: SetupHooks): Promise<string> {
+  const work = settingUp.then(() => environmentFor(api, hooks))
+  settingUp = work.catch(() => {})
+  return work
+}
+
 async function ensureSetup(
   api: CloudApi,
   agent: AgentDefinition,
@@ -185,13 +213,8 @@ async function ensureSetup(
   hooks: NonNullable<RunCallbacks['cloud']>
 ): Promise<{ environmentId: string; agentId: string }> {
   const work = settingUp.then(async () => {
+    const environmentId = await environmentFor(api, hooks)
     let setup = hooks.setup()
-    let environmentId = setup.environmentId
-    if (!environmentId) {
-      environmentId = (await api.findEnvironment(ENVIRONMENT_NAME)) ?? (await api.createEnvironment(ENVIRONMENT_NAME))
-      setup = { ...hooks.setup(), environmentId }
-      hooks.saveSetup(setup)
-    }
     let agentId = setup.agents[agent.id]
     if (!agentId) {
       const name = cloudAgentName(agent)
@@ -259,7 +282,7 @@ export async function runCloudTask(
  * Told to an agent working on Anthropic's cloud. Its own tools are answered by the app, so a call to one
  * waits until the app is open. Leaving them to the end means the app being closed holds up as little as it can.
  */
-export function cloudNote(agent: AgentDefinition, tools: ToolSpec[], cb: RunCallbacks): string {
+export function cloudNote(agent: AgentDefinition, tools: ToolSpec[], leads: Lead[]): string {
   const names = tools.map((tool) => tool.name).join(', ')
   let note =
     `<working_away>\nYou're working on Anthropic's cloud, and the user's app may be closed while you work. ` +
@@ -268,7 +291,7 @@ export function cloudNote(agent: AgentDefinition, tools: ToolSpec[], cb: RunCall
   if (agent.leads) {
     note +=
       `\n\nSo that you don't have to stop and ask, this is the leads list as it stood when you started. ` +
-      `Work from it, and only call list_leads if you need it afresh.\n${leadsForAgent(cb.getLeads())}`
+      `Work from it, and only call list_leads if you need it afresh.\n${leadsForAgent(leads)}`
   }
   return `${note}\n</working_away>`
 }
@@ -290,7 +313,7 @@ async function startSession(
       title: task.title.slice(0, 200) || 'Task',
       model: settings.model,
       effort: settings.effort,
-      system: `${systemFor(agent, settings, !!cb.onRemember)}\n\n${cloudNote(agent, tools, cb)}`,
+      system: `${systemFor(agent, settings, !!cb.onRemember)}\n\n${cloudNote(agent, tools, agent.leads ? cb.getLeads() : [])}`,
       tools,
       webSearch: !!agent.webSearch,
       capDollars: Math.max(0, Number(settings.cloudCap) || 0),
