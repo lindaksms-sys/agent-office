@@ -70,6 +70,23 @@ const LIST_LEADS_TOOL: Anthropic.Beta.BetaTool = {
   input_schema: { type: 'object', additionalProperties: false, required: [], properties: {} }
 }
 
+/**
+ * Asked once, quietly, when an agent whose job is things that go out finishes without putting
+ * anything up for approval. Agents sometimes write the finished post into their answer and stop
+ * there, and then it never reaches the user's Approvals list.
+ */
+export const READY_CHECK =
+  'A check from the app, not from the user: you finished without calling request_approval, so nothing has reached ' +
+  "the user's Approvals list. If your answers so far contain a finished piece that's meant to go out, with no blanks, " +
+  'placeholders or questions still open, call request_approval for it now, once per piece, with the exact final text. ' +
+  "If nothing is ready to go out yet, reply with just the word NOTHING. Don't write anything else: the user won't see this reply."
+
+/** Added to the agent's answer when the check above put something up for approval. */
+export const READY_NOTE = "I've put this in your Approvals list. Nothing goes out until you approve it."
+
+/** The part of the Claude client the runner uses. Tests pass a stand-in. */
+export type ClaudeClient = Pick<Anthropic, 'beta'>
+
 /** A cap on back-and-forth with Claude in one run, so a confused agent can't loop forever. */
 const MAX_TURNS = 24
 
@@ -106,25 +123,24 @@ export async function runAgentTask(
   task: Task,
   settings: Pick<Settings, 'model' | 'effort' | 'searchLimit'>,
   cb: RunCallbacks,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  makeClient: (apiKey: string) => ClaudeClient = (key) => new Anthropic({ apiKey: key })
 ): Promise<RunResult> {
   try {
-    return await runInner(apiKey, agent, task, settings, cb, signal)
+    return await runInner(makeClient(apiKey), agent, task, settings, cb, signal)
   } catch (err) {
     throw friendlyError(err)
   }
 }
 
 async function runInner(
-  apiKey: string,
+  client: ClaudeClient,
   agent: AgentDefinition,
   task: Task,
   settings: Pick<Settings, 'model' | 'effort' | 'searchLimit'>,
   cb: RunCallbacks,
   signal?: AbortSignal
 ): Promise<RunResult> {
-  const client = new Anthropic({ apiKey })
-
   const tools: Anthropic.Beta.BetaToolUnion[] = [APPROVAL_TOOL]
   if (agent.leads) tools.push(LIST_LEADS_TOOL)
   if (agent.leads === 'write') tools.push(SAVE_LEAD_TOOL)
@@ -142,9 +158,20 @@ async function runInner(
 
   let output = ''
   let approvalsRequested = 0
+  /** True once the agent has been asked whether it left a finished piece out of Approvals. What it writes after that isn't shown. */
+  let checking = false
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
-    cb.onStatus('thinking', turn > 0 ? 'Thinking about next steps' : followUp ? 'Reading your follow-up' : 'Reading the brief')
+    cb.onStatus(
+      'thinking',
+      checking
+        ? 'Checking nothing was left out of your Approvals'
+        : turn > 0
+          ? 'Thinking about next steps'
+          : followUp
+            ? 'Reading your follow-up'
+            : 'Reading the brief'
+    )
 
     const stream = client.beta.messages.stream(
       {
@@ -167,7 +194,7 @@ async function runInner(
         if (block.type === 'server_tool_use' && block.name === 'web_search') {
           cb.onStatus('researching', 'Searching the web')
         } else if (block.type === 'text') {
-          cb.onStatus('writing', 'Writing')
+          if (!checking) cb.onStatus('writing', 'Writing')
         } else if (block.type === 'tool_use' && block.name === 'request_approval') {
           cb.onStatus('writing', 'Preparing something for your approval')
         } else if (block.type === 'tool_use' && block.name === 'save_lead') {
@@ -178,6 +205,7 @@ async function runInner(
       }
     })
     stream.on('text', (delta) => {
+      if (checking) return
       output += delta
       cb.onText(delta)
     })
@@ -196,7 +224,15 @@ async function runInner(
     }
 
     const toolUses = message.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use')
-    if (message.stop_reason !== 'tool_use' || toolUses.length === 0) break
+    if (message.stop_reason !== 'tool_use' || toolUses.length === 0) {
+      const finished = message.stop_reason === 'end_turn' && message.content.length > 0
+      if (agent.sendsOut && finished && !checking && approvalsRequested === 0 && output.trim()) {
+        checking = true
+        messages.push({ role: 'user', content: READY_CHECK })
+        continue
+      }
+      break
+    }
 
     {
       const results: Anthropic.Beta.BetaToolResultBlockParam[] = toolUses.map((use) => {
@@ -237,9 +273,16 @@ async function runInner(
         }
       })
       messages.push({ role: 'user', content: results })
-      output += '\n\n'
-      cb.onText('\n\n')
+      if (!checking) {
+        output += '\n\n'
+        cb.onText('\n\n')
+      }
     }
+  }
+
+  if (checking && approvalsRequested > 0) {
+    output = `${output.trim()}\n\n${READY_NOTE}`
+    cb.onText(`\n\n${READY_NOTE}`)
   }
 
   return { output: output.trim(), approvalsRequested }

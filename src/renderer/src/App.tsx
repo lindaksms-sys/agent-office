@@ -6,7 +6,7 @@ import { Leads } from './components/Leads'
 import { ApiKeyForm, SettingsPanel } from './components/SettingsPanel'
 import { TaskBoard } from './components/TaskBoard'
 import { OfficeScene } from './scene/OfficeScene'
-import { useOffice } from './store'
+import { pendingApprovalsFor, useOffice } from './store'
 
 export default function App() {
   const snap = useOffice((s) => s.snap)
@@ -24,6 +24,8 @@ export default function App() {
 
   const pending = snap?.approvals.filter((a) => a.status === 'pending').length ?? 0
   const busy = snap?.agents.filter((a) => a.taskId).length ?? 0
+  // Agents with nothing to do wait in the meeting room while something of theirs needs an OK.
+  const waiting = snap?.agents.filter((a) => !a.taskId && pendingApprovalsFor(snap, a.id) > 0).length ?? 0
   const newLeads = snap?.leads.filter((l) => l.status === 'new').length ?? 0
 
   return (
@@ -59,8 +61,8 @@ export default function App() {
             </button>
           </div>
           <div className="muted small">
-            {busy} working · {AGENTS.length - busy} resting · click an agent to see what they're doing, scroll to zoom
-            in
+            {busy} working · {waiting > 0 && `${waiting} waiting for your OK in the meeting room · `}
+            {AGENTS.length - busy - waiting} resting · click an agent to see what they're doing, scroll to zoom in
           </div>
         </div>
         <AgentPanel />

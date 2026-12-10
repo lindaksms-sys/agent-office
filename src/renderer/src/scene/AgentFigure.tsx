@@ -3,10 +3,14 @@ import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { AgentDefinition, AgentRuntimeState } from '@shared/types'
 import { tagElements } from './AgentTags'
-import { deskSpot, loungeSpot, route } from './layout'
+import { deskSpot, loungeSpot, meetingSpot, paceSpots, redirect, startWalk, type Spot, type Walk } from './layout'
 import { presence, updatePresence } from './presence'
+import { START_WAITING, waitingPlace, waitingStep, type Waiting, type WaitingPlace } from './waiting'
 
 const SPEED = 3
+/** Pacing the passage is slower than walking somewhere. */
+const PACE_SPEED = 1.7
+type Place = 'lounge' | 'desk' | WaitingPlace
 const SKIN = '#f1c7a5'
 
 interface Props {
@@ -14,15 +18,18 @@ interface Props {
   state: AgentRuntimeState
   index: number
   selected: boolean
+  /** Something of theirs is waiting for the user's OK. */
+  waiting: boolean
   onSelect(): void
 }
 
 /**
- * A stylised office worker. Walks to its cubicle when it has a task and back to the
- * break room when it's done, following the floor plan's route so it uses the doors
- * and goes round the furniture.
+ * A stylised office worker. Walks to its cubicle when it has a task. When it's done it goes
+ * back to the break room, or to the meeting room if something needs the user's OK, where it
+ * sits and now and then paces the passage outside. It follows the floor plan's routes, so it
+ * uses the doors and goes round the furniture.
  */
-export function AgentFigure({ def, state, index, selected, onSelect }: Props) {
+export function AgentFigure({ def, state, index, selected, waiting, onSelect }: Props) {
   const root = useRef<THREE.Group>(null)
   const body = useRef<THREE.Group>(null)
   const leftLeg = useRef<THREE.Mesh>(null)
@@ -36,14 +43,23 @@ export function AgentFigure({ def, state, index, selected, onSelect }: Props) {
   const [hovered, setHovered] = useState(false)
 
   const atWork = state.taskId !== null
-  const lounge = loungeSpot(index)
-  const desk = useMemo(() => deskSpot(def.desk), [def.desk])
-
-  // One fixed path from the agent's break room seat (start) to its desk (end).
-  // Getting a task walks it forwards, finishing walks it back, even mid-journey.
-  const path = useMemo(() => route(lounge, desk).map(([x, z]) => new THREE.Vector3(x, 0, z)), [lounge, desk])
-  /** The agent is always somewhere between path[leg] and path[leg + 1]. */
-  const leg = useRef(0)
+  // Everywhere this agent goes: their break room seat, their desk, their meeting room chair
+  // and the two ends of the stretch of passage they pace.
+  const spots = useMemo(() => {
+    const [paceNear, paceFar] = paceSpots(index)
+    return {
+      lounge: loungeSpot(index),
+      desk: deskSpot(def.desk),
+      meeting: meetingSpot(index),
+      'pace-0': paceNear,
+      'pace-1': paceFar
+    } satisfies Record<Place, Spot>
+  }, [index, def.desk])
+  /** Where the agent is, or is on their way to. */
+  const place = useRef<Place>('lounge')
+  /** The walk in progress, or null once they've arrived. */
+  const walk = useRef<Walk | null>(null)
+  const wait = useRef<Waiting>(START_WAITING)
   const initialised = useRef(false)
 
   useEffect(() => () => void presence.delete(def.id), [def.id])
@@ -51,45 +67,64 @@ export function AgentFigure({ def, state, index, selected, onSelect }: Props) {
   useFrame(({ camera, size }, dt) => {
     const g = root.current
     if (!g) return
-    const last = path.length - 1
+    const t = performance.now() / 1000
+
+    // Work comes first, then waiting for the user's OK, then a rest.
+    let want: Place = 'lounge'
+    if (atWork) want = 'desk'
+    else if (waiting) {
+      const here = place.current
+      const arrived = walk.current === null && here !== 'lounge' && here !== 'desk' ? here : null
+      wait.current = waitingStep(wait.current, arrived, t, index)
+      want = waitingPlace(wait.current)
+    }
+    if (!waiting || atWork) wait.current = START_WAITING
+
     if (!initialised.current) {
-      g.position.copy(atWork ? path[last] : path[0])
-      g.rotation.y = atWork ? desk.facing : lounge.facing
-      leg.current = atWork ? last - 1 : 0
+      const spot = spots[want]
+      g.position.set(spot.seat[0], 0, spot.seat[1])
+      g.rotation.y = spot.facing
+      place.current = want
       initialised.current = true
     }
+    if (want !== place.current) {
+      // Set off from where they're sitting, or change course if they're already on the move.
+      walk.current = walk.current
+        ? redirect(walk.current, [g.position.x, g.position.z], spots[want])
+        : startWalk(spots[place.current], spots[want])
+      place.current = want
+    }
 
-    const goal = atWork ? path[last] : path[0]
-    let moving = false
-    if (g.position.distanceToSquared(goal) > 1e-6) {
-      moving = true
-      let budget = SPEED * Math.min(dt, 0.1)
-      // Spend this frame's distance along the path, turning corners as needed.
+    const pacing = place.current === 'pace-0' || place.current === 'pace-1'
+    const w = walk.current
+    const moving = w !== null
+    if (w) {
+      let budget = (pacing ? PACE_SPEED : SPEED) * Math.min(dt, 0.1)
+      // Spend this frame's distance along the route, turning corners as needed.
       while (budget > 0) {
-        const next = path[atWork ? leg.current + 1 : leg.current]
-        const delta = next.clone().sub(g.position)
-        const dist = delta.length()
-        if (dist > 1e-4) {
-          const want = Math.atan2(delta.x, delta.z)
-          g.rotation.y = lerpAngle(g.rotation.y, want, 0.25)
-        }
+        const [x, z] = w.points[w.next]
+        stride.set(x - g.position.x, 0, z - g.position.z)
+        const dist = stride.length()
+        if (dist > 1e-4) g.rotation.y = lerpAngle(g.rotation.y, Math.atan2(stride.x, stride.z), 0.25)
         if (dist > budget) {
-          g.position.addScaledVector(delta.normalize(), budget)
+          g.position.addScaledVector(stride.normalize(), budget)
           break
         }
-        g.position.copy(next)
+        g.position.set(x, 0, z)
         budget -= dist
-        if (atWork && leg.current < last - 1) leg.current++
-        else if (!atWork && leg.current > 0) leg.current--
-        else break
+        if (w.next < w.points.length - 1) w.next++
+        else {
+          walk.current = null
+          break
+        }
       }
     } else {
-      g.rotation.y = lerpAngle(g.rotation.y, atWork ? desk.facing : lounge.facing, 0.12)
+      g.rotation.y = lerpAngle(g.rotation.y, spots[place.current].facing, 0.12)
     }
     // Pose: walking swings limbs, sitting lowers the body, working puts both hands on the keyboard.
-    const t = performance.now() / 1000
-    const seated = !moving
-    const atDesk = seated && atWork
+    const seated = !moving && !pacing
+    const atDesk = seated && place.current === 'desk'
+    const atTable = seated && place.current === 'meeting'
     const swing = moving ? Math.sin(t * 10) * 0.6 : 0
     if (leftLeg.current && rightLeg.current) {
       leftLeg.current.rotation.x = seated ? -Math.PI / 2 : swing
@@ -97,18 +132,27 @@ export function AgentFigure({ def, state, index, selected, onSelect }: Props) {
     }
     const typing = atDesk && (state.activity === 'writing' || state.activity === 'researching')
     const pondering = atDesk && state.activity === 'thinking'
-    const want: Pose = moving ? POSES.walk : pondering ? POSES.ponder : atDesk ? POSES.desk : POSES.lounge
+    const aim: Pose = moving
+      ? POSES.walk
+      : pondering
+        ? POSES.ponder
+        : atDesk
+          ? POSES.desk
+          : atTable
+            ? POSES.table
+            : POSES.lounge
     const p = pose.current
     const ease = 1 - Math.exp(-Math.min(dt, 0.1) * 10)
-    for (const key of POSE_KEYS) p[key] += (want[key] - p[key]) * ease
+    for (const key of POSE_KEYS) p[key] += (aim[key] - p[key]) * ease
 
     if (leftArm.current && rightArm.current && leftFore.current && rightFore.current) {
       // Fingers tap up and down out of step with each other, and the hands drift across the keys.
+      // Waiting at the meeting table, one hand drums on it.
       const tapL = typing ? Math.sin(t * 23) * 0.075 : 0
-      const tapR = typing ? Math.sin(t * 19 + 1.7) * 0.075 : 0
+      const tapR = typing ? Math.sin(t * 19 + 1.7) * 0.075 : atTable ? Math.max(0, Math.sin(t * 7 + index)) * 0.09 : 0
       const driftL = typing ? Math.sin(t * 2.3 + index) * 0.16 : 0
       const driftR = typing ? Math.sin(t * 1.7 + index + 2) * 0.16 : 0
-      const sip = !moving && !atWork ? Math.sin(t * 0.6 + index) * 0.15 : 0
+      const sip = seated && place.current === 'lounge' ? Math.sin(t * 0.6 + index) * 0.15 : 0
       leftArm.current.rotation.x = p.leftUpper - swing * 0.9
       rightArm.current.rotation.x = p.rightUpper + swing * 0.9
       leftFore.current.rotation.x = p.leftFore + tapL
@@ -219,6 +263,7 @@ export function AgentFigure({ def, state, index, selected, onSelect }: Props) {
 }
 
 const tagPoint = new THREE.Vector3()
+const stride = new THREE.Vector3()
 
 /** Turn towards an angle the short way round, so agents never spin the long way. */
 function lerpAngle(from: number, to: number, t: number): number {
@@ -256,6 +301,8 @@ const POSES = {
   desk: { leftUpper: -0.37, rightUpper: -0.37, leftFore: -1.5, rightFore: -1.5, leftIn: 0.5, rightIn: -0.5, lean: 0.12 },
   /** One hand on the keyboard, the other up at the chin. */
   ponder: { leftUpper: -0.7, rightUpper: -0.37, leftFore: -2.3, rightFore: -1.5, leftIn: 0.5, rightIn: -0.5, lean: 0.04 },
+  /** Both forearms resting on the meeting table. */
+  table: { leftUpper: -0.37, rightUpper: -0.37, leftFore: -1.45, rightFore: -1.45, leftIn: 0.3, rightIn: -0.3, lean: 0.07 },
   /** Hand in the lap, coffee in the other. */
   lounge: { leftUpper: -0.25, rightUpper: -0.45, leftFore: -1.1, rightFore: -1.5, leftIn: 0.2, rightIn: -0.1, lean: 0 }
 } satisfies Record<string, Pose>

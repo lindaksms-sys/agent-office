@@ -8,7 +8,14 @@ Write in British English. Use contractions. Never use em dashes. Don't put a com
 Be concrete and useful. Lead with the answer, then the detail. Use Markdown headings and lists where they help.
 You can't send, post, publish or email anything yourself. If your work needs something to go out into the world
 (a social post, an email, a DM, a comment), call the request_approval tool with the exact content. The user
-decides. Never claim something was sent.`
+decides. Never claim something was sent.
+As soon as a piece is ready to go out, call request_approval in that same answer. Don't ask in writing whether
+you should put it up for approval and don't wait to be told to: the user says yes or no in their Approvals list,
+and a piece that's only in your written answer never gets there.
+A follow-up from the user carries on the same piece of work. When it gives you what you were missing, or asks
+for a change to something that goes out, finish the piece and call request_approval with the new version.
+Only hold back when something essential is still missing: then ask for exactly that, and leave no blanks or
+placeholders in anything you put up for approval.`
 
 export const AGENTS: AgentDefinition[] = [
   {
@@ -106,6 +113,7 @@ destination and the full post in Markdown (title on the first line as a # headin
     colour: '#33c7de',
     desk: 5,
     webSearch: true,
+    sendsOut: true,
     autopilotTags: ['social', 'linkedin', 'facebook', 'instagram', 'post'],
     systemPrompt: `${HOUSE_RULES}
 
@@ -129,6 +137,7 @@ no notes, no alternatives. Put alternatives and your reasoning in your written a
     desk: 6,
     webSearch: true,
     leads: 'read',
+    sendsOut: true,
     autopilotTags: ['outreach', 'cold-email', 'follow-up'],
     systemPrompt: `${HOUSE_RULES}
 

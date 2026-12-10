@@ -27,6 +27,12 @@ export interface AgentDefinition {
   autopilotTags: string[]
   /** What the agent may do with the leads list: read it, or read it and add to it. Leave out for no access. */
   leads?: 'read' | 'write'
+  /**
+   * Set for agents whose whole job is things that go out (posts, emails). If one of them finishes
+   * without putting anything up for approval, it's asked once whether a finished piece got left
+   * in its written answer.
+   */
+  sendsOut?: boolean
 }
 
 export type TaskStatus = 'backlog' | 'in-progress' | 'awaiting-approval' | 'done' | 'failed'

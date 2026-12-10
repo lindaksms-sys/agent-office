@@ -28,6 +28,11 @@ const HALF_D = ROOM.depth / 2
 
 /** The main walkway between the cubicles and the glass rooms. */
 export const AISLE_X = 0.5
+/**
+ * How far either side of the aisle's centre line the passage is clear floor for the whole depth of
+ * the office. Any straight step between two points this close to the centre line hits nothing.
+ */
+export const PASSAGE_HALF_WIDTH = 0.7
 
 // ---------------------------------------------------------------------------
 // Work area: two rows of glass-topped cubicles
@@ -102,6 +107,23 @@ export const MEETING_ROOM = { left: 5.5, right: HALF_W, back: 3.2, front: HALF_D
 
 /** The big screen on the meeting room's side wall. It shows the task board and faces into the room. */
 export const MEETING_BOARD = { x: HALF_W - 0.2, y: 1.75, z: 6.1, width: 4.6, height: 2.1 }
+
+/** The meeting table, with four chairs down each long side. Agents wait here for the user's OK. */
+export const MEETING_TABLE = {
+  centre: [(MEETING_ROOM.left + MEETING_ROOM.right) / 2, MEETING_BOARD.z] as Point,
+  length: 5.6,
+  width: 1.5,
+  /** Where the chairs sit along the table, measured from its middle. */
+  chairs: [-2.325, -0.775, 0.775, 2.325],
+  /** How far each row of chairs is from the middle of the table. */
+  chairRow: 1.1
+}
+
+/** The front desk and the logo wall behind it. The way to the meeting room runs between the two. */
+export const RECEPTION = {
+  desk: { centre: [3.8, 7.15] as Point, width: 2.5, depth: 0.8 },
+  wall: { from: [2.3, 5.3], to: [5.3, 5.3] } as Segment
+}
 
 /** Full-height glass walls. Gaps between segments are doorways. */
 export const GLASS_WALLS: Segment[] = [
@@ -247,6 +269,61 @@ export function loungeSpot(index: number): Spot {
 }
 
 // ---------------------------------------------------------------------------
+// Waiting for the user's OK: a chair in the meeting room, and a stretch of passage to pace
+// ---------------------------------------------------------------------------
+
+/** Just inside the meeting room door, clear of the end of the table. */
+const MEETING_DOOR_INSIDE: Point = [MEETING_ROOM.left + 1.3, MEETING_ROOM.doorZ]
+/** How far behind a row of chairs its walkway runs. */
+const CHAIR_LANE = 0.85
+/** Agents step in beside their chair, on this side of it. */
+const CHAIR_SIDE_STEP = -0.62
+
+function meetingChairSpot(along: number, side: -1 | 1): Spot {
+  const [cx, cz] = MEETING_TABLE.centre
+  const seat: Point = [cx + along, cz + side * MEETING_TABLE.chairRow]
+  const lane = seat[1] + side * CHAIR_LANE
+  const beside = seat[0] + CHAIR_SIDE_STEP
+  return {
+    seat,
+    // Facing the table.
+    facing: side < 0 ? 0 : Math.PI,
+    approach: [[AISLE_X, MEETING_ROOM.doorZ], MEETING_DOOR_INSIDE, [MEETING_DOOR_INSIDE[0], lane], [beside, lane], [beside, seat[1]]]
+  }
+}
+
+/**
+ * Where agents sit while something of theirs is waiting for the user's OK, one chair each.
+ * As with the break room, an agent's place in the team list picks their chair.
+ */
+export const MEETING_SPOTS: Spot[] = ([-1, 1] as const).flatMap((side) =>
+  MEETING_TABLE.chairs.map((along) => meetingChairSpot(along, side))
+)
+
+export function meetingSpot(index: number): Spot {
+  return MEETING_SPOTS[index % MEETING_SPOTS.length]
+}
+
+/** Lanes across the passage, so agents pacing at the same time aren't on top of each other. */
+const PACE_LANES = [0, -0.6, 0.6]
+const PACE_NEAR = 2.2
+const PACE_FAR = 7.4
+
+/**
+ * The two ends of the stretch of passage an agent paces up and down while they wait.
+ * Each agent gets a lane and slightly different turning points, so they don't march in step.
+ */
+export function paceSpots(index: number): [Spot, Spot] {
+  const x = AISLE_X + PACE_LANES[index % PACE_LANES.length]
+  const near: Point = [x, PACE_NEAR + (index % 2) * 0.5]
+  const far: Point = [x, PACE_FAR - (Math.floor(index / 2) % 2) * 0.5]
+  return [
+    { seat: near, facing: 0, approach: [near] },
+    { seat: far, facing: Math.PI, approach: [far] }
+  ]
+}
+
+// ---------------------------------------------------------------------------
 // Routes
 // ---------------------------------------------------------------------------
 
@@ -263,6 +340,39 @@ export function route(from: Spot, to: Spot): Point[] {
   return points.filter((p, i) => i === 0 || !same(p, points[i - 1]))
 }
 
+/** A walk in progress: the points of the route, and which one the agent is heading for. */
+export interface Walk {
+  points: Point[]
+  next: number
+}
+
+export function startWalk(from: Spot, to: Spot): Walk {
+  return { points: route(from, to), next: 1 }
+}
+
+function inPassage(p: Point): boolean {
+  return Math.abs(p[0] - AISLE_X) <= PASSAGE_HALF_WIDTH + 1e-6
+}
+
+/**
+ * A new walk for an agent who is part-way along one and has been sent somewhere else. They carry on
+ * (or turn back) along the route they're on until they reach the passage, then head to the new place,
+ * so they still leave through the door they came in by.
+ */
+export function redirect(walk: Walk, position: Point, to: Spot): Walk {
+  const { points, next } = walk
+  // Sent back to where they set off from: just turn round.
+  if (same(points[0], to.seat)) return { points: [position, ...points.slice(0, next).reverse()], next: 1 }
+  const first = points.findIndex(inPassage)
+  let last = points.length - 1
+  while (last >= 0 && !inPassage(points[last])) last--
+  let out: Point[] = []
+  if (first >= 0 && next <= first) out = points.slice(next, first + 1)
+  else if (last >= 0 && next - 1 >= last) out = points.slice(last, next).reverse()
+  const all: Point[] = [position, ...out, ...to.approach, to.seat]
+  return { points: all.filter((p, i) => i === 0 || !same(p, all[i - 1])), next: 1 }
+}
+
 /** True when two floor segments cross. Used by the tests to prove nobody walks through a wall. */
 export function segmentsCross(a: Segment, b: Segment): boolean {
   const d = (p: Point, q: Point, r: Point) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
@@ -276,4 +386,26 @@ export function segmentsCross(a: Segment, b: Segment): boolean {
 /** Every wall an agent must not walk through. */
 export function allWalls(): Segment[] {
   return [...GLASS_WALLS, ...DESKS.flatMap((_, i) => cubicleWalls(i))]
+}
+
+function outline([x, z]: Point, width: number, depth: number): Segment[] {
+  const l = x - width / 2
+  const r = x + width / 2
+  const b = z - depth / 2
+  const f = z + depth / 2
+  return [
+    { from: [l, b], to: [r, b] },
+    { from: [r, b], to: [r, f] },
+    { from: [r, f], to: [l, f] },
+    { from: [l, f], to: [l, b] }
+  ]
+}
+
+/** The edges of the big furniture near the meeting room, which agents walk round. */
+export function furnitureEdges(): Segment[] {
+  return [
+    ...outline(MEETING_TABLE.centre, MEETING_TABLE.length, MEETING_TABLE.width),
+    ...outline(RECEPTION.desk.centre, RECEPTION.desk.width, RECEPTION.desk.depth),
+    RECEPTION.wall
+  ]
 }

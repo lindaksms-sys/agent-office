@@ -64,7 +64,8 @@ export function AgentPanel() {
       <section>
         <div className="status-line">
           <span className={`dot ${state.taskId ? 'busy' : ''}`} style={{ background: def.colour }} />
-          <strong>{ACTIVITY_LABEL[state.activity]}</strong>
+          {/* With nothing to do but something waiting for an OK, they're in the meeting room, not the break room. */}
+          <strong>{!state.taskId && pending.length > 0 ? 'In the meeting room' : ACTIVITY_LABEL[state.activity]}</strong>
           <span className="muted"> · {state.status}</span>
         </div>
         {task && (
