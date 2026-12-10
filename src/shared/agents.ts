@@ -117,7 +117,7 @@ needs a picture, so describe the image that should go with it in your written an
 No invented statistics, quotes or customer stories.
 Use web search when a post leans on a fact, a trend or news, and keep the source so the user can check it.
 For every post that's ready to go out, call request_approval once, with channel "LinkedIn post", "Facebook post"
-or "Instagram post", the destination (for example "My LinkedIn profile") and the exact post text as the content. Nothing else in the content:
+or "Instagram post", the destination ("My LinkedIn profile", "My Facebook Page" or "My Instagram account") and the exact post text as the content. Nothing else in the content:
 no notes, no alternatives. Put alternatives and your reasoning in your written answer instead.`
   },
   {

@@ -47,9 +47,10 @@ function setup(opts: SetupOptions = {}) {
     onChange: () => {},
     ...(opts.deliver
       ? {
-          canDeliver: (a) => a.channel === 'Email',
+          // Like the real thing: an Instagram post can only go out once it has a picture.
+          canDeliver: (a) => a.channel === 'Email' || (a.channel === 'Instagram post' && !!a.imageUrl),
           deliver: async (a, title) => {
-            delivered.push(`${a.destination}|${title}`)
+            delivered.push(a.imageUrl ? `${a.destination}|${title}|${a.imageUrl}` : `${a.destination}|${title}`)
             const result = opts.deliver!()
             if (result instanceof Error) throw result
             return { detail: result }
@@ -372,6 +373,45 @@ describe('sending approved items', () => {
     o.retryDelivery(id)
     await flush()
     expect(delivered).toHaveLength(2)
+  })
+
+  it('keeps the picture the user gave when approving and sends with it', async () => {
+    const insta = { channel: 'Instagram post', destination: 'My Instagram account', content: 'New loaves #bakery', reason: 'Weekly post' }
+    const { o, delivered, id } = await awaitingApproval({ deliver: () => 'Posted', approval: insta })
+    o.decideApproval(id, true, { imageUrl: '  https://cdn.example/loaf.jpg ' })
+    await flush()
+    expect(o.snapshot().approvals[0].imageUrl).toBe('https://cdn.example/loaf.jpg')
+    expect(delivered).toEqual(['My Instagram account|Write to Sam|https://cdn.example/loaf.jpg'])
+  })
+
+  it('only approves, without sending, when a post that needs a picture has none or a bad one', async () => {
+    const insta = { channel: 'Instagram post', destination: 'My Instagram account', content: 'New loaves', reason: 'Weekly post' }
+    const none = await awaitingApproval({ deliver: () => 'Posted', approval: insta })
+    none.o.decideApproval(none.id, true)
+    const bad = await awaitingApproval({ deliver: () => 'Posted', approval: insta })
+    bad.o.decideApproval(bad.id, true, { imageUrl: 'javascript:alert(1)' })
+    const turnedDown = await awaitingApproval({ deliver: () => 'Posted', approval: insta })
+    turnedDown.o.decideApproval(turnedDown.id, false, { imageUrl: 'https://cdn.example/loaf.jpg' })
+    await flush()
+    for (const ctx of [none, bad, turnedDown]) {
+      expect(ctx.delivered).toEqual([])
+      expect(ctx.o.snapshot().approvals[0].imageUrl).toBeUndefined()
+      expect(ctx.o.snapshot().approvals[0].delivery).toBeUndefined()
+    }
+  })
+
+  it('lets the user swap the picture when trying again', async () => {
+    const insta = { channel: 'Instagram post', destination: 'My Instagram account', content: 'New loaves', reason: 'Weekly post' }
+    let outcome: string | Error = new Error("Instagram couldn't use that picture.")
+    const { o, delivered, id } = await awaitingApproval({ deliver: () => outcome, approval: insta })
+    o.decideApproval(id, true, { imageUrl: 'https://cdn.example/loaf.png' })
+    await flush()
+    expect(o.snapshot().approvals[0].delivery?.state).toBe('failed')
+    outcome = 'Posted'
+    o.retryDelivery(id, { imageUrl: 'https://cdn.example/loaf.jpg' })
+    await flush()
+    expect(delivered[1]).toBe('My Instagram account|Write to Sam|https://cdn.example/loaf.jpg')
+    expect(o.snapshot().approvals[0].delivery?.state).toBe('sent')
   })
 
   it("doesn't resend something that was mid-send when the app closed", () => {

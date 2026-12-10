@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { matchAgentForTags } from '@shared/agents'
+import { isPictureLink } from '@shared/delivery'
 import { sameLead } from '@shared/leads'
 import { canFollowUp, pendingFollowUp } from '@shared/tasks'
 import type {
+  ApprovalExtras,
   AgentDefinition,
   AgentRuntimeState,
   AppSnapshot,
@@ -49,6 +51,12 @@ export interface OrchestratorDeps {
 }
 
 const LOG_LIMIT = 40
+
+/** The picture the user attached when approving, if it's a usable web address. Anything else is dropped. */
+function pictureFrom(extras: ApprovalExtras | undefined): { imageUrl?: string } {
+  const url = typeof extras?.imageUrl === 'string' ? extras.imageUrl.trim() : ''
+  return isPictureLink(url) ? { imageUrl: url } : {}
+}
 
 /**
  * Owns the task board, the approval queue and what each agent is doing.
@@ -200,12 +208,16 @@ export class Orchestrator {
     return true
   }
 
-  decideApproval(id: string, approve: boolean): void {
-    const approval = this.approvals.find((a) => a.id === id)
-    if (!approval || approval.status !== 'pending') return
-    this.approvals = this.approvals.map((a) =>
-      a.id === id ? { ...a, status: approve ? 'approved' : 'rejected', decidedAt: this.now() } : a
-    )
+  decideApproval(id: string, approve: boolean, extras?: ApprovalExtras): void {
+    const pending = this.approvals.find((a) => a.id === id)
+    if (!pending || pending.status !== 'pending') return
+    const approval: Approval = {
+      ...pending,
+      status: approve ? 'approved' : 'rejected',
+      decidedAt: this.now(),
+      ...(approve ? pictureFrom(extras) : {})
+    }
+    this.approvals = this.approvals.map((a) => (a.id === id ? approval : a))
     this.setAgent(
       approval.agentId,
       {},
@@ -223,9 +235,11 @@ export class Orchestrator {
   }
 
   /** Has another go at sending an approved item that didn't go out. */
-  retryDelivery(id: string): void {
+  retryDelivery(id: string, extras?: ApprovalExtras): void {
     const approval = this.approvals.find((a) => a.id === id)
     if (!approval || approval.status !== 'approved' || approval.delivery?.state !== 'failed') return
+    const picture = pictureFrom(extras)
+    if (picture.imageUrl) this.approvals = this.approvals.map((a) => (a.id === id ? { ...a, ...picture } : a))
     // If the account has gone or its sign-in has run out, sending says so.
     void this.send(id)
   }

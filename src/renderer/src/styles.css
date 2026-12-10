@@ -176,4 +176,8 @@ textarea { resize: vertical; }
 .copy-line { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .copy-line code { background: #0f1115; border-radius: 6px; padding: 3px 8px; color: var(--text); user-select: all; overflow-wrap: anywhere; }
 .copy-line button { padding: 2px 8px; font-size: 11px; }
-.delivery a { color: var(--accent); }
+.delivery a { color: #7fb2ff; }
+.connection .steps code { background: #0f1115; border-radius: 4px; padding: 1px 5px; color: var(--text); }
+button.link { background: none; border: 0; padding: 0; color: #7fb2ff; text-decoration: underline; font: inherit; cursor: pointer; }
+.connection label.row { margin: 8px 0; }
+.picture { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; width: 100%; }

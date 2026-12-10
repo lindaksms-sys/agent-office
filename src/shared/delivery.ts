@@ -3,6 +3,22 @@ import type { Approval, ConnectionId, ConnectionStatus } from './types'
 
 type Item = Pick<Approval, 'channel' | 'destination'>
 
+/** True for a web address Instagram could fetch a picture from. */
+export function isPictureLink(url: string | undefined): boolean {
+  if (!url || url.length > 2000) return false
+  try {
+    return new URL(url.trim()).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+/** True when everything needed to send this through `route` is there. Instagram can't post without a picture. */
+export function readyToDeliver(approval: Pick<Approval, 'imageUrl'>, route: ConnectionStatus | null): boolean {
+  if (!route) return false
+  return route.id !== 'instagram' || isPictureLink(approval.imageUrl)
+}
+
 /**
  * Which kind of account an approved item would go out through, going by what the agent called it.
  * Deliberately narrow: anything this doesn't recognise for certain is copied for the user to paste,
@@ -19,6 +35,23 @@ export function deliveryTarget(approval: Item): ConnectionId | null {
     !/\b(page|group|company)\b/i.test(approval.destination)
   ) {
     return 'linkedin'
+  }
+  // Apps can only post to Facebook Pages, never to a personal profile, a group or Messenger.
+  if (
+    /\bfacebook\b/.test(channel) &&
+    /\bpost\b/.test(channel) &&
+    !/\b(message|messenger|dm|comment|reply|group|story|reel|ad|advert|event|profile|marketplace)\b/.test(channel) &&
+    !/\b(group|profile|messenger|marketplace)\b/i.test(approval.destination)
+  ) {
+    return 'facebook'
+  }
+  // A picture with a caption on the user's own grid. Stories, reels and messages work differently.
+  if (
+    /\binstagram\b/.test(channel) &&
+    /\bpost\b/.test(channel) &&
+    !/\b(message|dm|comment|reply|story|stories|reel|reels|ad|advert|live|video|carousel)\b/.test(channel)
+  ) {
+    return 'instagram'
   }
   return null
 }
@@ -48,6 +81,18 @@ export function approveLabel(route: ConnectionStatus): { label: string; hint: st
     return {
       label: `Approve and post to LinkedIn as ${route.account}`,
       hint: 'Posts it on your LinkedIn profile straight away, where anyone can see it'
+    }
+  }
+  if (route.id === 'instagram') {
+    return {
+      label: `Approve and post to @${route.account} on Instagram`,
+      hint: `Posts the picture and this caption on @${route.account} straight away`
+    }
+  }
+  if (route.id === 'facebook') {
+    return {
+      label: `Approve and post to ${route.account} on Facebook`,
+      hint: `Posts it on your Facebook Page ${route.account} straight away`
     }
   }
   return { label: `Approve and send from ${route.account}`, hint: `Sends it from ${route.account} straight away` }

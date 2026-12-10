@@ -4,8 +4,17 @@ import { join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { AGENTS } from '@shared/agents'
 import { LEAD_STATUSES, leadsCsv } from '@shared/leads'
-import type { ConnectionId, LeadStatus, NewTaskInput, Settings } from '@shared/types'
-import { canDeliver, connectAccount, connectionStatuses, deliver, disconnect, initConnections, reconnectAccount } from './connections'
+import type { ApprovalExtras, ConnectionId, LeadStatus, NewTaskInput, Settings } from '@shared/types'
+import {
+  canDeliver,
+  chooseAccount,
+  connectAccount,
+  connectionStatuses,
+  deliver,
+  disconnect,
+  initConnections,
+  reconnectAccount
+} from './connections'
 import { runDemoTask } from './demo'
 import { Orchestrator } from './orchestrator'
 import { runAgentTask } from './runner'
@@ -68,8 +77,10 @@ app.whenReady().then(async () => {
   ipcMain.handle('office:delete-task', (_e, id: string) => orchestrator.deleteTask(id))
   ipcMain.handle('office:retry-task', (_e, id: string) => orchestrator.retryTask(id))
   ipcMain.handle('office:follow-up-task', (_e, id: string, text: string) => orchestrator.followUpTask(id, String(text)))
-  ipcMain.handle('office:decide-approval', (_e, id: string, approve: boolean) => orchestrator.decideApproval(id, approve))
-  ipcMain.handle('office:retry-delivery', (_e, id: string) => orchestrator.retryDelivery(id))
+  ipcMain.handle('office:decide-approval', (_e, id: string, approve: boolean, extras?: ApprovalExtras) =>
+    orchestrator.decideApproval(id, approve, extras)
+  )
+  ipcMain.handle('office:retry-delivery', (_e, id: string, extras?: ApprovalExtras) => orchestrator.retryDelivery(id, extras))
   const signIn = async (work: () => Promise<void>) => {
     try {
       await work()
@@ -80,9 +91,13 @@ app.whenReady().then(async () => {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
   }
-  ipcMain.handle('office:connect', (_e, id: ConnectionId, clientId: string, clientSecret: string) =>
-    signIn(() => connectAccount(id, String(clientId), String(clientSecret)))
+  ipcMain.handle('office:connect', (_e, id: ConnectionId, clientId: string, clientSecret: string, token?: string) =>
+    signIn(() => connectAccount(id, String(clientId), String(clientSecret), token ? String(token) : undefined))
   )
+  ipcMain.handle('office:choose-account', async (_e, id: ConnectionId, choice: string) => {
+    await chooseAccount(id, String(choice))
+    orchestrator.refresh()
+  })
   ipcMain.handle('office:reconnect', (_e, id: ConnectionId) => signIn(() => reconnectAccount(id)))
   ipcMain.handle('office:disconnect', async (_e, id: ConnectionId) => {
     await disconnect(id)
