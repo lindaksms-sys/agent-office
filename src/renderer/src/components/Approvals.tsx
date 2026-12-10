@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { getAgent } from '@shared/agents'
-import { deliveryRoute } from '@shared/delivery'
+import { approveLabel, deliveryRoute, lapsedRoute } from '@shared/delivery'
 import type { Approval } from '@shared/types'
 import { EMPTY_APPROVALS, EMPTY_CONNECTIONS, useOffice } from '../store'
 
@@ -11,6 +11,9 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   const [copied, setCopied] = useState(false)
   // Where this goes when approved: out through a connected account, or onto the clipboard.
   const route = deliveryRoute(approval, connections)
+  const going = route ? approveLabel(route) : null
+  // A connected account whose sign-in has run out: say so, since the user will expect it to go out.
+  const lapsed = approval.status === 'pending' ? lapsedRoute(approval, connections) : null
 
   const approve = async () => {
     if (!route) {
@@ -31,14 +34,22 @@ function ApprovalCard({ approval }: { approval: Approval }) {
       <p className="reason">{approval.reason}</p>
       <pre className="content">{approval.content}</pre>
       {approval.status === 'pending' ? (
-        <div className="row">
-          <button onClick={approve} title={route ? `Sends it from ${route.account} straight away` : undefined}>
-            {route ? `Approve and send from ${route.account}` : 'Approve and copy'}
-          </button>
-          <button className="ghost danger" onClick={() => window.office.decideApproval(approval.id, false)}>
-            Turn down
-          </button>
-        </div>
+        <>
+          {lapsed && (
+            <p className="warn small">
+              Your sign-in for this has run out, so approving will only copy it. To send it from here, sign in again
+              under Connected accounts in Settings first.
+            </p>
+          )}
+          <div className="row">
+            <button onClick={approve} title={going?.hint}>
+              {going ? going.label : 'Approve and copy'}
+            </button>
+            <button className="ghost danger" onClick={() => window.office.decideApproval(approval.id, false)}>
+              Turn down
+            </button>
+          </div>
+        </>
       ) : (
         <div className="delivery">
           {approval.delivery ? (
@@ -46,6 +57,11 @@ function ApprovalCard({ approval }: { approval: Approval }) {
               <span className={`pill ${approval.delivery.state === 'failed' ? 'rejected' : approval.delivery.state}`}>
                 {approval.delivery.state === 'failed' ? `Not sent: ${approval.delivery.detail}` : approval.delivery.detail}
               </span>
+              {approval.delivery.link && (
+                <a className="small" href={approval.delivery.link} target="_blank" rel="noreferrer">
+                  See the post
+                </a>
+              )}
               {approval.delivery.state === 'failed' && (
                 <>
                   <button onClick={() => window.office.retryDelivery(approval.id)}>Try again</button>
@@ -79,8 +95,8 @@ export function Approvals() {
     <div className="approvals">
       <p className="muted">
         Agents never post or send anything on their own. Anything meant for the outside world lands here first.
-        Approving an email sends it from your Gmail if you've connected it in Settings. Everything else is copied so
-        you can paste it where it needs to go.
+        Approving an email sends it from your Gmail and approving a LinkedIn post publishes it on your profile, once
+        you've connected them in Settings. Everything else is copied so you can paste it where it needs to go.
       </p>
       {pending.length === 0 && <div className="empty">Nothing waiting for your OK.</div>}
       {pending.map((a) => (

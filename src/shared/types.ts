@@ -110,16 +110,20 @@ export interface Delivery {
   /** e.g. "Sent from you@example.com", or what went wrong. */
   detail: string
   at: number
+  /** Where to see what went out, when the service gives one. e.g. a link to the post. */
+  link?: string
 }
 
-export type ConnectionId = 'gmail'
+export type ConnectionId = 'gmail' | 'linkedin'
 
 /** An outside account the user has connected, as the app's window sees it. Never includes keys or tokens. */
 export interface ConnectionStatus {
   id: ConnectionId
   connected: boolean
-  /** The account that's signed in, e.g. an email address. */
+  /** The account that's signed in, e.g. an email address or a name. */
   account: string
+  /** When the sign-in runs out and the user has to sign in again. Missing when it doesn't run out. */
+  expiresAt?: number
 }
 
 export interface AgentRuntimeState {
@@ -175,8 +179,10 @@ export interface OfficeApi {
   decideApproval(id: string, approve: boolean): Promise<void>
   /** Try again to send an approved item that failed to go out. */
   retryDelivery(id: string): Promise<void>
-  /** Opens the browser to sign in to Gmail with the user's own Google keys. */
-  connectGmail(clientId: string, clientSecret: string): Promise<{ ok: boolean; error?: string }>
+  /** Opens the browser to sign in to an account with the user's own keys for that service. */
+  connect(id: ConnectionId, clientId: string, clientSecret: string): Promise<{ ok: boolean; error?: string }>
+  /** Signs in again with the keys already saved, for sign-ins that run out. */
+  reconnect(id: ConnectionId): Promise<{ ok: boolean; error?: string }>
   disconnect(id: ConnectionId): Promise<void>
   setLeadStatus(id: string, status: LeadStatus): Promise<void>
   deleteLead(id: string): Promise<void>

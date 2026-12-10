@@ -5,7 +5,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { AGENTS } from '@shared/agents'
 import { LEAD_STATUSES, leadsCsv } from '@shared/leads'
 import type { ConnectionId, LeadStatus, NewTaskInput, Settings } from '@shared/types'
-import { canDeliver, connectGmailAccount, connectionStatuses, deliver, disconnect, initConnections } from './connections'
+import { canDeliver, connectAccount, connectionStatuses, deliver, disconnect, initConnections, reconnectAccount } from './connections'
 import { runDemoTask } from './demo'
 import { Orchestrator } from './orchestrator'
 import { runAgentTask } from './runner'
@@ -70,16 +70,20 @@ app.whenReady().then(async () => {
   ipcMain.handle('office:follow-up-task', (_e, id: string, text: string) => orchestrator.followUpTask(id, String(text)))
   ipcMain.handle('office:decide-approval', (_e, id: string, approve: boolean) => orchestrator.decideApproval(id, approve))
   ipcMain.handle('office:retry-delivery', (_e, id: string) => orchestrator.retryDelivery(id))
-  ipcMain.handle('office:connect-gmail', async (_e, clientId: string, clientSecret: string) => {
+  const signIn = async (work: () => Promise<void>) => {
     try {
-      await connectGmailAccount(String(clientId), String(clientSecret))
+      await work()
       orchestrator.refresh()
       win?.focus()
       return { ok: true }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
-  })
+  }
+  ipcMain.handle('office:connect', (_e, id: ConnectionId, clientId: string, clientSecret: string) =>
+    signIn(() => connectAccount(id, String(clientId), String(clientSecret)))
+  )
+  ipcMain.handle('office:reconnect', (_e, id: ConnectionId) => signIn(() => reconnectAccount(id)))
   ipcMain.handle('office:disconnect', async (_e, id: ConnectionId) => {
     await disconnect(id)
     orchestrator.refresh()

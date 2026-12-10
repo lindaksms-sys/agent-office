@@ -45,7 +45,7 @@ export interface OrchestratorDeps {
   /** True when an approved item can be sent through a connected account instead of being copied. */
   canDeliver?(approval: Approval): boolean
   /** Sends an approved item. Resolves with a line saying where it went from, or throws with why it didn't go. */
-  deliver?(approval: Approval, taskTitle: string): Promise<string>
+  deliver?(approval: Approval, taskTitle: string): Promise<{ detail: string; link?: string }>
 }
 
 const LOG_LIMIT = 40
@@ -226,17 +226,13 @@ export class Orchestrator {
   retryDelivery(id: string): void {
     const approval = this.approvals.find((a) => a.id === id)
     if (!approval || approval.status !== 'approved' || approval.delivery?.state !== 'failed') return
-    if (!this.deps.canDeliver?.(approval)) {
-      this.setDelivery(id, 'failed', 'The account this would go out through is no longer connected.')
-      this.persist()
-      this.emit(true)
-      return
-    }
+    // If the account has gone or its sign-in has run out, sending says so.
     void this.send(id)
   }
 
-  private setDelivery(id: string, state: 'sending' | 'sent' | 'failed', detail: string): void {
-    this.approvals = this.approvals.map((a) => (a.id === id ? { ...a, delivery: { state, detail, at: this.now() } } : a))
+  private setDelivery(id: string, state: 'sending' | 'sent' | 'failed', detail: string, link?: string): void {
+    const delivery = { state, detail, at: this.now(), ...(link ? { link } : {}) }
+    this.approvals = this.approvals.map((a) => (a.id === id ? { ...a, delivery } : a))
   }
 
   /**
@@ -253,8 +249,8 @@ export class Orchestrator {
     this.emit(true)
     try {
       const task = this.tasks.find((t) => t.id === approval.taskId)
-      const detail = await this.deps.deliver(approval, task?.title ?? '')
-      this.setDelivery(id, 'sent', detail)
+      const { detail, link } = await this.deps.deliver(approval, task?.title ?? '')
+      this.setDelivery(id, 'sent', detail, link)
       this.setAgent(approval.agentId, {}, `The ${what} to ${approval.destination} went out`)
       // Whoever was written to has now been contacted.
       const to = approval.destination.trim().toLowerCase()

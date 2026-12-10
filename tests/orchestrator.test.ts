@@ -52,7 +52,7 @@ function setup(opts: SetupOptions = {}) {
             delivered.push(`${a.destination}|${title}`)
             const result = opts.deliver!()
             if (result instanceof Error) throw result
-            return result
+            return { detail: result }
           }
         }
       : {})
