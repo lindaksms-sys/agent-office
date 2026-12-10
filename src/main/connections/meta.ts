@@ -59,6 +59,7 @@ export function metaError(status: number, body: Record<string, unknown>, what = 
     return new MetaRefusal('Facebook only allows sign-in from this computer while your Meta app is in Development mode. Switch it to Development, sign in, then publish it again.')
   }
   if (code === 190) return new MetaRefusal(META_SIGNED_OUT)
+  if (code === 324) return new MetaRefusal(`${what} couldn't read that picture. Try a JPEG or PNG under 10 MB.`)
   if (code === 506) return new MetaRefusal(`${what} won't post the same text twice in a row. Change the post a little and try again.`)
   if (code === 368) return new MetaRefusal(`${what} has paused posting from this app for now. Wait a while before trying again.`)
   if ([4, 17, 32, 613, 80001, 80002].includes(code)) return new MetaRefusal(`You've reached ${what}'s limit for posts from apps for now. Try again in an hour.`)
@@ -82,6 +83,15 @@ export async function graphPost(fetchImpl: Fetch, path: string, params: Record<s
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(params).toString()
   })
+  const body = await readJson(res)
+  if (!res.ok || body.error) throw metaError(res.status, body, what)
+  return body
+}
+
+/** Like graphPost, for a form that carries a file. */
+export async function graphUpload(fetchImpl: Fetch, path: string, form: FormData, what?: string): Promise<Record<string, unknown>> {
+  // No Content-Type header: fetch writes it, with the boundary between the form's parts.
+  const res = await fetchImpl(`${GRAPH}${path}`, { method: 'POST', body: form })
   const body = await readJson(res)
   if (!res.ok || body.error) throw metaError(res.status, body, what)
   return body

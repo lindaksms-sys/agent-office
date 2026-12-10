@@ -83,7 +83,11 @@ Ask Sol, the social media agent, for a Facebook post. When the draft lands in **
 
 Read the draft before you approve it. Once it's posted, editing or deleting it is done on Facebook itself.
 
-Posts are plain text. A web address in the text is posted as part of the text. Pictures and scheduling aren't supported yet.
+Posts are text, on their own or with one picture. A web address in the text is posted as part of the text.
+
+To add a picture, click **Attach a picture** on the post in Approvals before you approve it and pick a JPEG, PNG or GIF of up to 10 MB from your computer. The post's words become the picture's caption.
+
+Videos aren't supported on Facebook yet, because Meta asks for a further permission (`publish_video`) that this sign-in doesn't request. Scheduling isn't supported either.
 
 ## If sign-in is blocked
 

@@ -1,9 +1,65 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getAgent } from '@shared/agents'
 import { parseBlogDraft } from '@shared/blog'
 import { approveLabel, deliveryRoute, isPictureLink, lapsedRoute } from '@shared/delivery'
-import type { Approval } from '@shared/types'
+import { formatBytes, takesMedia, takesVideo } from '@shared/media'
+import type { Approval, ConnectionId } from '@shared/types'
 import { EMPTY_APPROVALS, EMPTY_CONNECTIONS, useOffice } from '../store'
+
+/** The picture or video that goes out with a post: attach one from this computer, see it, swap it or take it off. */
+function MediaRow({ approval, target }: { approval: Approval; target: ConnectionId }) {
+  const media = approval.media
+  const [preview, setPreview] = useState<string | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let current = true
+    setPreview(null)
+    if (media?.kind === 'image') {
+      void window.office.mediaPreview(approval.id).then((shown) => {
+        if (current) setPreview(shown)
+      })
+    }
+    return () => {
+      current = false
+    }
+  }, [approval.id, media?.kind, media?.name, media?.size])
+
+  const attach = async () => {
+    setError('')
+    const result = await window.office.attachMedia(approval.id)
+    if (result && !result.ok) setError(result.error ?? "That file couldn't be attached.")
+  }
+
+  return (
+    <div className="media small">
+      {media ? (
+        <>
+          {preview && <img src={preview} alt="The picture that will be posted" />}
+          <div className="media-about">
+            <span className="muted">{media.kind === 'video' ? 'Video' : 'Picture'} to post with it</span>
+            <span>
+              <strong>{media.name}</strong> <span className="muted">({formatBytes(media.size)})</span>
+            </span>
+            <span className="media-actions">
+              <button className="ghost" onClick={attach}>
+                Change
+              </button>
+              <button className="ghost" onClick={() => window.office.removeMedia(approval.id)}>
+                Remove
+              </button>
+            </span>
+          </div>
+        </>
+      ) : (
+        <button className="ghost" onClick={attach} title="Pick a file from this computer to go out with the post">
+          {takesVideo(target) ? 'Attach a picture or video' : 'Attach a picture'}
+        </button>
+      )}
+      {error && <span className="warn">{error}</span>}
+    </div>
+  )
+}
 
 function ApprovalCard({ approval }: { approval: Approval }) {
   const agent = getAgent(approval.agentId)
@@ -70,6 +126,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
             </p>
           )}
           {needsPicture && pictureBox}
+          {route && takesMedia(route.id) && <MediaRow approval={approval} target={route.id} />}
           {blog && route && (
             <dl className="blog-facts small">
               <dt className="muted">Title</dt>
@@ -87,7 +144,11 @@ function ApprovalCard({ approval }: { approval: Approval }) {
             </dl>
           )}
           <div className="row">
-            <button onClick={approve} title={going?.hint} disabled={needsPicture && !pictureOk}>
+            <button
+              onClick={approve}
+              title={going && approval.media ? `${going.hint}, with the ${approval.media.kind === 'video' ? 'video' : 'picture'}` : going?.hint}
+              disabled={needsPicture && !pictureOk}
+            >
               {going ? going.label : 'Approve and copy'}
             </button>
             {isBlog && (
@@ -121,6 +182,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
               {approval.delivery.state === 'failed' && (
                 <>
                   {needsPicture && pictureBox}
+                  {route && takesMedia(route.id) && <MediaRow approval={approval} target={route.id} />}
                   <button
                     onClick={() => window.office.retryDelivery(approval.id, needsPicture ? { imageUrl: picture.trim() } : undefined)}
                     disabled={needsPicture && !pictureOk}
@@ -158,7 +220,7 @@ export function Approvals() {
       <p className="muted">
         Agents never post or send anything on their own. Anything meant for the outside world lands here first.
         Approving an email sends it from your Gmail. Approving a LinkedIn, Facebook or Instagram post publishes it on
-        your profile, Page or account, and approving a blog post puts it on your website. That's once you've
+        your profile, Page or account (with a picture or video if you attach one), and approving a blog post puts it on your website. That's once you've
         connected them in Settings. Everything else is copied so you can paste it where it needs to go.
       </p>
       {pending.length === 0 && <div className="empty">Nothing waiting for your OK.</div>}

@@ -4,6 +4,8 @@ const AUTH_URL = 'https://www.linkedin.com/oauth/v2/authorization'
 const TOKEN_URL = 'https://www.linkedin.com/oauth/v2/accessToken'
 const USERINFO_URL = 'https://api.linkedin.com/v2/userinfo'
 const POSTS_URL = 'https://api.linkedin.com/v2/ugcPosts'
+const ASSETS_URL = 'https://api.linkedin.com/v2/assets'
+const REGISTER_URL = `${ASSETS_URL}?action=registerUpload`
 
 /**
  * LinkedIn only sends people back to an address registered on the app in advance, so this one
@@ -115,12 +117,105 @@ export async function connectLinkedIn(
   return { clientId, clientSecret, accessToken, expiresAt: now() + seconds * 1000, personId, name }
 }
 
-/** Publishes a text post on the member's own profile, visible to everyone. Resolves with a link to it. */
+/** A picture or video to post, with its contents. */
+export interface LinkedInMedia {
+  kind: 'image' | 'video'
+  mime: string
+  data: Uint8Array
+}
+
+/** Pauses between checks on a video LinkedIn is still processing. Tests pass one that doesn't wait. */
+type Wait = (ms: number) => Promise<void>
+const pause: Wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function apiHeaders(account: LinkedInAccount): Record<string, string> {
+  return {
+    Authorization: `Bearer ${account.accessToken}`,
+    'Content-Type': 'application/json',
+    'X-Restli-Protocol-Version': '2.0.0'
+  }
+}
+
+/**
+ * Uploads a picture or video to LinkedIn for the member's next post and resolves with its id.
+ * Three steps, as LinkedIn's "Share on LinkedIn" guide sets out: say a file is coming, send it to
+ * the address LinkedIn gives back, then (for a video) give LinkedIn a moment to process it.
+ */
+async function uploadToLinkedIn(account: LinkedInAccount, media: LinkedInMedia, fetchImpl: Fetch, wait: Wait): Promise<string> {
+  const what = media.kind === 'video' ? 'video' : 'picture'
+  const registered = await fetchImpl(REGISTER_URL, {
+    method: 'POST',
+    headers: apiHeaders(account),
+    body: JSON.stringify({
+      registerUploadRequest: {
+        recipes: [`urn:li:digitalmediaRecipe:feedshare-${media.kind}`],
+        owner: `urn:li:person:${account.personId}`,
+        serviceRelationships: [{ relationshipType: 'OWNER', identifier: 'urn:li:userGeneratedContent' }]
+      }
+    })
+  })
+  const body = await readJson(registered)
+  if (!registered.ok) throw linkedInError(registered.status, body)
+  const value = (body.value ?? {}) as Record<string, unknown>
+  const mechanism = (value.uploadMechanism ?? {}) as Record<string, { uploadUrl?: unknown } | undefined>
+  const uploadUrl = mechanism['com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest']?.uploadUrl
+  const asset = typeof value.asset === 'string' ? value.asset : ''
+  // The sign-in goes along with the file, so only ever send it to LinkedIn itself.
+  if (typeof uploadUrl !== 'string' || !isLinkedInAddress(uploadUrl) || !asset.startsWith('urn:li:digitalmediaAsset:')) {
+    throw new Error(`LinkedIn didn't say where to send the ${what}. Try again in a minute.`)
+  }
+  const sent = await fetchImpl(uploadUrl, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${account.accessToken}`, 'Content-Type': 'application/octet-stream' },
+    body: media.data as unknown as BodyInit
+  })
+  if (!sent.ok) {
+    if (sent.status === 401) throw new Error(LINKEDIN_EXPIRED)
+    throw new Error(`LinkedIn wouldn't take the ${what} (${sent.status}). Check it's a JPEG, PNG or GIF picture or an MP4 video and try again.`)
+  }
+  if (media.kind === 'video') await videoReady(account, asset, fetchImpl, wait)
+  return asset
+}
+
+function isLinkedInAddress(url: string): boolean {
+  try {
+    const { protocol, hostname } = new URL(url)
+    return protocol === 'https:' && (hostname === 'linkedin.com' || hostname.endsWith('.linkedin.com'))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Waits for LinkedIn to finish processing a video, for up to about a minute. If LinkedIn won't
+ * say how it's going, carry on and let the post itself report any problem.
+ */
+async function videoReady(account: LinkedInAccount, asset: string, fetchImpl: Fetch, wait: Wait): Promise<void> {
+  const id = asset.slice('urn:li:digitalmediaAsset:'.length)
+  for (let tries = 0; tries < 20; tries++) {
+    const res = await fetchImpl(`${ASSETS_URL}/${encodeURIComponent(id)}`, { headers: apiHeaders(account) })
+    if (!res.ok) return
+    const body = await readJson(res)
+    const recipes = Array.isArray(body.recipes) ? (body.recipes as { status?: unknown }[]) : []
+    const status = String(recipes[0]?.status ?? '')
+    if (status === 'AVAILABLE') return
+    if (/FAIL|ABANDON/.test(status)) throw new Error("LinkedIn couldn't process that video. Try a shorter MP4.")
+    if (!/PROCESSING|WAITING|NEW/.test(status)) return
+    await wait(3000)
+  }
+}
+
+/**
+ * Publishes a post on the member's own profile, visible to everyone, with a picture or video if
+ * one is given. Resolves with a link to it.
+ */
 export async function postToLinkedIn(
   account: LinkedInAccount,
   text: string,
   fetchImpl: Fetch = fetch,
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  media?: LinkedInMedia,
+  wait: Wait = pause
 ): Promise<string> {
   const post = text.trim()
   if (!post) throw new Error("There's nothing to post.")
@@ -128,18 +223,18 @@ export async function postToLinkedIn(
     throw new Error(`This post is ${post.length} characters. LinkedIn allows ${LINKEDIN_POST_LIMIT}. Ask for a shorter one.`)
   }
   if (now() >= account.expiresAt) throw new Error(LINKEDIN_EXPIRED)
+  const asset = media ? await uploadToLinkedIn(account, media, fetchImpl, wait) : ''
+  const share = media
+    ? { shareMediaCategory: media.kind === 'video' ? 'VIDEO' : 'IMAGE', media: [{ status: 'READY', media: asset }] }
+    : { shareMediaCategory: 'NONE' }
   const res = await fetchImpl(POSTS_URL, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${account.accessToken}`,
-      'Content-Type': 'application/json',
-      'X-Restli-Protocol-Version': '2.0.0'
-    },
+    headers: apiHeaders(account),
     body: JSON.stringify({
       author: `urn:li:person:${account.personId}`,
       lifecycleState: 'PUBLISHED',
       specificContent: {
-        'com.linkedin.ugc.ShareContent': { shareCommentary: { text: post }, shareMediaCategory: 'NONE' }
+        'com.linkedin.ugc.ShareContent': { shareCommentary: { text: post }, ...share }
       },
       visibility: { 'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC' }
     })
