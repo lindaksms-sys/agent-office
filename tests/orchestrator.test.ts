@@ -743,3 +743,109 @@ describe("the team's memory", () => {
     expect(setup({ state: { notes: [kept] } }).o.snapshot().notes).toEqual([kept])
   })
 })
+
+describe("work on Anthropic's cloud", () => {
+  const hooks = (run: ReturnType<typeof setup>['run'], call = 0) => (run.mock.calls[call][4] as RunCallbacks).cloud!
+  const settingsOf = (run: ReturnType<typeof setup>['run']) => run.mock.calls[0][3] as { runsOn?: string; cloudCap?: number }
+  const last = (saved: unknown[]) => saved[saved.length - 1] as OfficeState
+
+  it('tells the run where the team works and the most a task can spend', () => {
+    const { o, run } = setup()
+    o.updateSettings({ runsOn: 'cloud', cloudCap: 10 })
+    o.createTask({ title: 'Look into this', brief: '', assignee: 'research', tags: [] })
+    expect(settingsOf(run)).toMatchObject({ runsOn: 'cloud', cloudCap: 10 })
+  })
+
+  it("keeps the two settings to the choices there are", () => {
+    const { o } = setup()
+    o.updateSettings({ runsOn: 'the moon' as never, cloudCap: 7 })
+    expect(o.snapshot().settings).toMatchObject({ runsOn: 'computer', cloudCap: 5 })
+    o.updateSettings({ runsOn: 'cloud', cloudCap: 0 })
+    expect(o.snapshot().settings).toMatchObject({ runsOn: 'cloud', cloudCap: 0 })
+  })
+
+  it("saves what was set up on Anthropic's side, and hands it to the next run", () => {
+    const { o, run, saved } = setup()
+    expect(last(saved)?.cloud).toBeUndefined()
+    o.createTask({ title: 'One', brief: '', assignee: 'research', tags: [] })
+    expect(hooks(run).setup()).toEqual({ agents: {} })
+    hooks(run).saveSetup({ environmentId: 'env_1', agents: { research: 'agent_1' } })
+    expect(last(saved).cloud).toEqual({ environmentId: 'env_1', agents: { research: 'agent_1' } })
+    o.createTask({ title: 'Two', brief: '', assignee: 'roaster', tags: [] })
+    const given = hooks(run, 1).setup()
+    expect(given).toEqual({ environmentId: 'env_1', agents: { research: 'agent_1' } })
+    // A copy, so a run that changes its mind halfway doesn't change what's saved.
+    given.agents.roaster = 'agent_2'
+    expect(hooks(run, 1).setup().agents).toEqual({ research: 'agent_1' })
+    // And it comes back after a restart.
+    const reopened = setup({ state: last(saved) })
+    reopened.o.createTask({ title: 'Three', brief: '', assignee: 'research', tags: [] })
+    expect(hooks(reopened.run).setup().environmentId).toBe('env_1')
+  })
+
+  it('notes on the task where its work is, and clears the note when the work is over', () => {
+    const { o, run, saved } = setup()
+    const task = o.createTask({ title: 'One', brief: '', assignee: 'research', tags: [] })
+    const before = o.snapshot().tasks[0].updatedAt
+    hooks(run).saveRun({ sessionId: 'sesn_1', handled: ['call_1'], queued: 1 })
+    expect(o.snapshot().tasks[0]).toMatchObject({ id: task.id, cloud: { sessionId: 'sesn_1', handled: ['call_1'], queued: 1 }, updatedAt: before })
+    expect(last(saved).tasks[0].cloud?.sessionId).toBe('sesn_1')
+    hooks(run).saveRun(null)
+    expect('cloud' in o.snapshot().tasks[0]).toBe(false)
+    expect('cloud' in last(saved).tasks[0]).toBe(false)
+  })
+
+  it('leaves the work running when the app closes, and the same agent goes back to it next time', async () => {
+    const { DETACH, Detached } = await import('../src/main/detach')
+    const saved: OfficeState[] = []
+    const run = vi.fn(
+      (_k: string, _a: unknown, _t: Task, _s: unknown, cb: RunCallbacks, signal: AbortSignal) =>
+        new Promise<{ output: string; approvalsRequested: number }>((_, reject) => {
+          cb.cloud!.saveRun({ sessionId: 'sesn_1', handled: [], queued: 0 })
+          signal.addEventListener('abort', () => reject(signal.reason === DETACH ? new Detached() : new Error('Stopped.')))
+        })
+    )
+    const o = new Orchestrator({
+      agents: AGENTS,
+      load: () => ({ tasks: [], approvals: [], settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: true, searchLimit: 20, blogRules: '', runsOn: 'cloud' } }),
+      save: (s) => saved.push(structuredClone(s)),
+      getApiKey: () => 'test-key',
+      run,
+      onChange: () => {}
+    })
+    // Unassigned, so only the note on the task says who was working on it.
+    o.createTask({ title: 'Find ten leads', brief: '', assignee: null, tags: ['leads'] })
+    const worker = o.snapshot().tasks[0].workedBy
+    expect(worker).toBeTruthy()
+    o.stopAll()
+    await flush()
+    const left = last(saved).tasks[0]
+    expect(left).toMatchObject({ status: 'in-progress', workedBy: worker, cloud: { sessionId: 'sesn_1' } })
+    expect(left.error).toBeUndefined()
+
+    const reopened = setup({ state: last(saved) })
+    reopened.o.schedule()
+    expect(reopened.run).toHaveBeenCalledOnce()
+    const [, agent, task] = reopened.run.mock.calls[0] as unknown as [string, { id: string }, Task]
+    expect(agent.id).toBe(worker)
+    expect(task.cloud?.sessionId).toBe('sesn_1')
+    const log = reopened.o.snapshot().agents.find((a) => a.id === worker)!.log
+    expect(log.map((l) => l.text)).toContain(`Went back to "Find ten leads" on Anthropic's cloud`)
+  })
+
+  it("goes back to the same work, not the start, when a task the app lost touch with is tried again", async () => {
+    const { o, run, release } = setup({ fail: true })
+    const task = o.createTask({ title: 'One', brief: '', assignee: null, tags: ['research'] })
+    o.updateSettings({ autopilot: true })
+    const worker = o.snapshot().tasks[0].workedBy
+    hooks(run).saveRun({ sessionId: 'sesn_1', handled: [], queued: 0 })
+    release()
+    await flush()
+    expect(o.snapshot().tasks[0]).toMatchObject({ status: 'failed', cloud: { sessionId: 'sesn_1' } })
+    o.retryTask(task.id)
+    expect(run).toHaveBeenCalledTimes(2)
+    const [, agent, again] = run.mock.calls[1] as unknown as [string, { id: string }, Task]
+    expect(agent.id).toBe(worker)
+    expect(again.cloud?.sessionId).toBe('sesn_1')
+  })
+})

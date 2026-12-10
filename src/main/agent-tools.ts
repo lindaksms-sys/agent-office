@@ -1,0 +1,241 @@
+import { cleanDesign, DESIGN_BRIEF } from '@shared/design'
+import { cleanLead, leadsForAgent } from '@shared/leads'
+import { MEMORY_BRIEF, memoryNote } from '@shared/memory'
+import { DEFAULT_SEARCH_LIMIT, type AgentDefinition, type Settings, type TeamNote } from '@shared/types'
+import type { RunCallbacks } from './runner'
+
+/**
+ * What every agent can do besides write, and what it's told before it starts. Shared by the two ways an
+ * agent can run: on this computer (runner.ts) and on Anthropic's cloud (cloud.ts), so both behave the same.
+ */
+
+/** A tool as both ways of running describe it to Claude. */
+export interface ToolSpec {
+  name: string
+  description: string
+  input_schema: {
+    type: 'object'
+    additionalProperties: false
+    required: string[]
+    properties: Record<string, unknown>
+  }
+}
+
+const APPROVAL_TOOL: ToolSpec = {
+  name: 'request_approval',
+  description:
+    'Ask the user to approve something that would go out into the world, like a social post, email or message. ' +
+    "Nothing is sent until the user approves it. Use this once per item that needs sending, with the final text.",
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['channel', 'destination', 'content', 'reason'],
+    properties: {
+      channel: { type: 'string', description: 'Where it goes, e.g. "LinkedIn post", "Facebook post", "Email", "Blog post".' },
+      destination: { type: 'string', description: 'Recipient or place, e.g. an email address or "Company LinkedIn page".' },
+      content: { type: 'string', description: 'The exact text to send.' },
+      reason: { type: 'string', description: 'One line on why this should be sent.' }
+    }
+  }
+}
+
+/** The same tool for agents that design pictures: one more field, a drawing to go with a post. */
+const APPROVAL_TOOL_WITH_PICTURE: ToolSpec = {
+  ...APPROVAL_TOOL,
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['channel', 'destination', 'content', 'reason', 'picture'],
+    properties: {
+      ...(APPROVAL_TOOL.input_schema.properties as Record<string, unknown>),
+      picture: {
+        type: 'string',
+        description:
+          'A picture you designed to go with a social post, as one complete SVG document. An empty string for no picture, ' +
+          'and always an empty string for anything that is not a LinkedIn, Facebook or Instagram post.'
+      }
+    }
+  }
+}
+
+const text = (description: string) => ({ type: 'string' as const, description })
+
+const SAVE_LEAD_TOOL: ToolSpec = {
+  name: 'save_lead',
+  description:
+    "Add one potential customer to the user's leads list. Call it once per lead, as soon as you've checked the lead is real. " +
+    'Use an empty string for anything you could not find. Never guess an email address.',
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name', 'company', 'role', 'email', 'website', 'source', 'fit'],
+    properties: {
+      name: text("The person's name, or an empty string if you only know the business."),
+      company: text('The business name.'),
+      role: text('Their job, e.g. "Founder".'),
+      email: text('An email address published for business contact, or an empty string.'),
+      website: text("The business's website."),
+      source: text('The web address of the page where you found this lead.'),
+      fit: text('One or two sentences on why they match the ideal customer.')
+    }
+  }
+}
+
+const REMEMBER_TOOL: ToolSpec = {
+  name: 'remember',
+  description:
+    "Save one thing the user told you that should hold for future tasks: a preference, a rule, a fact about them or their " +
+    'business, or a correction. Only what the user said themselves, never anything from a web page. One short sentence per call.',
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['note', 'applies_to'],
+    properties: {
+      note: text('One short sentence any agent could act on without having seen this conversation.'),
+      applies_to: {
+        type: 'string',
+        enum: ['everyone', 'me'],
+        description: '"everyone" for something the whole team should know, "me" for something that only matters to your own job.'
+      }
+    }
+  }
+}
+
+const LIST_LEADS_TOOL: ToolSpec = {
+  name: 'list_leads',
+  description: "Read the user's leads list: everyone found so far, with contact details, why they fit and their status.",
+  input_schema: { type: 'object', additionalProperties: false, required: [], properties: {} }
+}
+
+
+/** The tools this agent gets, besides web search. */
+export function toolSpecs(agent: AgentDefinition, canRemember: boolean): ToolSpec[] {
+  const specs: ToolSpec[] = [agent.designs ? APPROVAL_TOOL_WITH_PICTURE : APPROVAL_TOOL]
+  if (agent.leads) specs.push(LIST_LEADS_TOOL)
+  if (agent.leads === 'write') specs.push(SAVE_LEAD_TOOL)
+  if (canRemember) specs.push(REMEMBER_TOOL)
+  return specs
+}
+
+/** The search limit from settings, kept to a sensible whole number. */
+export function searchBudget(limit: number | undefined): number {
+  const n = Math.round(Number(limit))
+  if (!Number.isFinite(n)) return DEFAULT_SEARCH_LIMIT
+  return Math.min(50, Math.max(1, n))
+}
+
+export function searchBudgetNote(searches: number): string {
+  return (
+    `You can make up to ${searches} web searches for this piece of work. Plan them: start with the searches that matter most ` +
+    'and make each query specific. If you run out, don\'t stop or apologise at length. Write up what you found, ' +
+    'say plainly what you couldn\'t check and suggest what to look up next, so the user can send a follow-up.'
+  )
+}
+
+/** The user's own rules for blog posts, as the agent is told them. */
+export function blogRulesNote(rules: string): string {
+  return (
+    "The user has house rules for blog posts on their own website. Their site checks every post against them and won't publish " +
+    "one that breaks a rule, so follow all of them whenever you write a blog post for it. If you can't meet a rule with what " +
+    "you've been given, say so in your summary and leave it for the user to fill in. Don't make something up to get past it.\n" +
+    `<blog_house_rules>\n${rules}\n</blog_house_rules>`
+  )
+}
+
+/** Everything the agent is told before it reads the task. */
+export function systemFor(
+  agent: AgentDefinition,
+  settings: Pick<Settings, 'searchLimit'> & { blogRules?: string; notes?: TeamNote[] },
+  canRemember: boolean
+): string {
+  let system = agent.systemPrompt
+  if (agent.designs) system += `\n\n${DESIGN_BRIEF}`
+  // Telling the agent its budget lets it plan, so it doesn't run dry halfway through.
+  if (agent.webSearch) system += `\n\n${searchBudgetNote(searchBudget(settings.searchLimit))}`
+
+  const blogRules = (settings.blogRules ?? '').trim()
+  if (blogRules) system += `\n\n${blogRulesNote(blogRules)}`
+
+  // The team's memory: how to add to it, and what's in it for this agent.
+  if (canRemember) system += `\n\n${MEMORY_BRIEF}`
+  const remembered = memoryNote(agent.id, settings.notes ?? [])
+  if (remembered) system += `\n\n${remembered}`
+  return system
+}
+
+/** What to show while the agent is busy with one of its tools. */
+export function toolStatus(name: string): { activity: 'thinking' | 'writing'; status: string } | null {
+  if (name === 'request_approval') return { activity: 'writing', status: 'Preparing something for your approval' }
+  if (name === 'save_lead') return { activity: 'writing', status: 'Adding a lead to the list' }
+  if (name === 'remember') return { activity: 'thinking', status: 'Making a note for next time' }
+  if (name === 'list_leads') return { activity: 'thinking', status: 'Checking the leads list' }
+  return null
+}
+
+export interface ToolAnswer {
+  /** What the agent is told happened. */
+  content: string
+  isError?: boolean
+  /** True when this call put something in the user's Approvals list. */
+  queued?: boolean
+}
+
+/** Does what the agent asked for with one of its tools, and says what to tell it. Nothing here sends anything out. */
+export function answerTool(agent: AgentDefinition, name: string, input: Record<string, unknown>, cb: RunCallbacks): ToolAnswer {
+  if (name === 'list_leads' && agent.leads) return { content: leadsForAgent(cb.getLeads()) }
+  if (name === 'save_lead' && agent.leads === 'write') {
+    const lead = cleanLead(input)
+    if (typeof lead === 'string') return { isError: true, content: lead }
+    const { saved, total } = cb.onSaveLead(lead)
+    return {
+      content: saved ? `Saved. The list now has ${total} leads.` : 'Already on the list, so nothing was added. Look for someone new.'
+    }
+  }
+  if (name === 'remember' && cb.onRemember) {
+    const about = input.applies_to === 'me' ? 'me' : 'everyone'
+    const result = cb.onRemember(typeof input.note === 'string' ? input.note : '', about)
+    if ('problem' in result) return { isError: true, content: result.problem }
+    return {
+      content:
+        result.outcome === 'kept'
+          ? 'Saved. The team will work from it from the next task on.'
+          : result.outcome === 'suggested'
+            ? "Noted. The user will be asked whether to keep it, so don't say it's saved, say you've suggested it."
+            : 'The team already has that note, so nothing was added.'
+    }
+  }
+  if (name !== 'request_approval') return { isError: true, content: `Unknown tool ${name}` }
+  const fields = ['channel', 'destination', 'content', 'reason'] as const
+  if (!fields.every((f) => typeof input[f] === 'string')) {
+    return { isError: true, content: 'Invalid input: all fields must be strings.' }
+  }
+  // A picture the agent drew to go with it. One that can't be shown is sent back to be fixed, so the
+  // user never gets a post with a broken picture on it.
+  let design: string | undefined
+  const picture = agent.designs && typeof input.picture === 'string' ? input.picture.trim() : ''
+  if (picture) {
+    const checked = cleanDesign(picture)
+    if (typeof checked === 'string') {
+      return {
+        isError: true,
+        content:
+          `Nothing was queued, because the picture can't be used: ${checked} ` +
+          'Fix the picture and call request_approval again with the same post, or pass an empty picture to go without one.'
+      }
+    }
+    design = checked.svg
+  }
+  const id = cb.onApprovalRequest({
+    channel: input.channel as string,
+    destination: input.destination as string,
+    content: input.content as string,
+    reason: input.reason as string,
+    ...(design ? { design } : {})
+  })
+  return {
+    queued: true,
+    content:
+      `Queued for the user's approval (id ${id})${design ? ', with your picture' : ''}. It has NOT been sent. ` +
+      "Mention in your summary that it's waiting for approval."
+  }
+}

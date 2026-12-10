@@ -62,6 +62,8 @@ export interface Task {
   /** Follow-ups sent after the first result, oldest first. They go back to the agent who did the work. */
   followUps: FollowUp[]
   error?: string
+  /** Set while the work is running on Anthropic's cloud. */
+  cloud?: CloudRun
   createdAt: number
   updatedAt: number
 }
@@ -206,6 +208,30 @@ export interface Settings {
    * 'keep' saves it straight away. Missing in settings saved before memory existed, which means 'ask'.
    */
   memoryMode?: 'ask' | 'keep'
+  /**
+   * Where agents do their work: on this computer, which stops when the app closes, or on Anthropic's
+   * cloud, which carries on. Missing in settings saved before the choice existed, which means this computer.
+   */
+  runsOn?: 'computer' | 'cloud'
+  /** The most one task may spend on Anthropic's cloud, in US dollars at list prices. 0 for no cap. */
+  cloudCap?: number
+}
+
+/** The spending caps offered for a task on Anthropic's cloud, in US dollars. 0 is no cap. */
+export const CLOUD_CAPS = [2, 5, 10, 25, 0] as const
+export const DEFAULT_CLOUD_CAP = 5
+
+/**
+ * Where a task being done on Anthropic's cloud can be found again. Only on a task while its work is in
+ * flight, so the app can pick it back up after being closed.
+ */
+export interface CloudRun {
+  /** Anthropic's id for the session doing the work. */
+  sessionId: string
+  /** The agent's tool calls already carried out here, so none is done twice if the app closes before the agent hears back. */
+  handled: string[]
+  /** How many of those put something in the Approvals list. */
+  queued: number
 }
 
 /** One thing the team remembers between tasks. See shared/memory.ts. */

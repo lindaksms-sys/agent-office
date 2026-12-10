@@ -21,7 +21,7 @@ import {
 import { runDemoTask } from './demo'
 import { deleteMedia, isJpeg, isPng, previewMedia, pruneMedia, readMedia, storeDesign, storeMedia } from './media'
 import { Orchestrator } from './orchestrator'
-import { runAgentTask } from './runner'
+import { runTask } from './cloud'
 import { clearApiKey, initApiKey, loadApiKey, loadState, saveApiKey, saveState } from './store'
 
 /** Set AGENT_OFFICE_DEMO=1 to run with canned output and no API key. For development only. */
@@ -70,7 +70,7 @@ app.whenReady().then(async () => {
     load: loadState,
     save: saveState,
     getApiKey: () => (DEMO ? 'demo' : loadApiKey()),
-    run: DEMO ? runDemoTask : runAgentTask,
+    run: DEMO ? runDemoTask : runTask,
     onChange: (snap) => win?.webContents.send('office:snapshot', snap),
     connections: connectionStatuses,
     canDeliver,

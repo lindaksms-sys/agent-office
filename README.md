@@ -31,6 +31,7 @@ Every agent runs on [Claude](https://www.anthropic.com/claude) using your own An
 - **Send from your own Gmail.** Connect Gmail with your own free Google keys and approved emails are sent from your account. [How to connect Gmail](docs/connect-gmail.md).
 - **Post to your own LinkedIn.** Connect LinkedIn with your own free LinkedIn keys and approved posts are published on your profile. [How to connect LinkedIn](docs/connect-linkedin.md).
 - **Post to your Facebook Page.** Connect a Page with your own free Meta app and approved posts are published on it. [How to connect a Facebook Page](docs/connect-facebook.md).
+- **Keep working with your computer off (beta).** In Settings, choose **On Anthropic's cloud** and your agents do their research and writing on Anthropic's servers, so a task carries on after you close the app or shut the lid. What they finish is waiting for you the next time you open it. Nothing is ever sent from there: posts and emails still only go out from this app, after your OK. [More below](#working-with-your-computer-off).
 - **Your team remembers.** Tell the team something once in the **Memory** tab, such as what your business does, your brand colours or a rule like "never use hashtags", and every agent reads it before each task. Agents also pick things up when you correct them or say "always", "never" or "from now on" in a brief or a follow-up. Those wait for your OK before they're used, unless you choose to have them kept straight away.
 - **Posts come with a picture.** Sol designs a graphic for each LinkedIn, Facebook and Instagram post: a headline card with simple shapes, drawn by the agent itself, so there's no image service to pay for and no extra key. You see it on the approval, can click it to look closer, save a copy, swap it for your own or take it off. It's a drawing, not a photo.
 - **Put a picture or video on a post.** Before you approve a LinkedIn or Facebook Page post you can attach a picture from your computer (JPEG, PNG or GIF, up to 10 MB), and on LinkedIn an MP4 video of up to 200 MB. It's published with the post.
@@ -67,6 +68,30 @@ You're responsible for how you contact people. Check the rules on unsolicited bu
 Open the **Memory** tab to see everything your team knows, add a note yourself or forget one. A note can be for the whole team or for one agent. When an agent picks something up from a brief or a follow-up, it shows under "Waiting for your OK" and isn't used until you keep it.
 
 ![The Memory tab with a note waiting for an OK](docs/memory.png)
+
+### Working with your computer off
+
+By default your team works on your computer, so it only works while the app is open. Under **Settings**, **Where your team works**, you can move it to **Anthropic's cloud** instead. This is in beta.
+
+![The setting for where your team works](docs/cloud-settings.png)
+
+What changes when you do:
+
+- A task you start keeps going after you close the app or switch your computer off. The agent thinks, searches the web and writes on Anthropic's servers, using your own API key.
+- The agent waits for the app at the point where it needs something that lives on your computer: putting a post or email into Approvals, adding to Leads or saving a note to Memory. Agents are told to leave those to the end, so most of the work is done by then. Open the app and it picks the work up where it stood and finishes the last step.
+- A task that's running there shows **on Anthropic's cloud** on the task board.
+- Nothing is sent, posted or published from the cloud. Your Gmail, LinkedIn and other sign-ins stay on your computer. Sending still only happens when you press Approve in the app.
+- Deleting a task stops its work on the cloud too.
+
+What it costs: the usual Claude usage and web searches, plus a charge from Anthropic for each hour an agent is actively working there (8 US cents an hour when this was written, so check [Anthropic's pricing](https://claude.com/pricing)). **The most one task can spend** is a hard stop on a single task, $5 unless you change it. A task that reaches it stops and tells you.
+
+Things to know:
+
+- The first task sets up one "environment" and one agent per team member in your Anthropic account, named "Agent Office". You can see them in the Anthropic Console.
+- Anthropic says hosted agents are switched on for every API account. If your key isn't allowed to use them, the task says so and you can switch back to **On this computer**.
+- Anthropic keeps each task's session (the brief, your memory notes, the leads list for the agents that use it and what the agent wrote) in your account until you delete it. You can see and delete sessions in the Anthropic Console.
+- On the cloud, the web search limit in Settings is something the agent is told to keep to. The spending cap is what stops a task.
+- Starting a task still needs the app open. Tasks that start by themselves on a schedule aren't built yet.
 
 ## Getting started
 
@@ -107,6 +132,8 @@ src/
   main/orchestrator.ts  task board, approvals and who's doing what
   main/connections/     sign-in to outside accounts and sending what you approve
   main/runner.ts        talks to Claude (streaming, web search, approval requests)
+  main/cloud.ts         runs a task on Anthropic's cloud instead and picks it back up after a restart
+  main/agent-tools.ts   the agents' own tools, shared by both ways of running
   main/store.ts         saves tasks locally and keeps your key encrypted
   main/demo.ts          canned stand-in for Claude, used by demo mode
   renderer/             the React app and the 3D office (React Three Fiber)
@@ -118,6 +145,7 @@ src/
 - Research, Idea Roaster and ICP Drafter can use Claude's built-in web search. Web search is billed by Anthropic per search on top of tokens.
 - Agents can't send anything themselves. When they want to, they call a `request_approval` tool and the item waits in Approvals. Approving an email sends it through Gmail, approving a LinkedIn, Facebook or Instagram post publishes it on your profile, Page or account, and approving a blog post puts it on your website, when those accounts are connected. Anything else is copied to your clipboard so you can paste it where it needs to go. Sending is only ever started by your own click on Approve, and the code that sends lives in `src/main/connections/`. Memory notes are plain sentences kept in the app's own data file on your computer and sent to Claude with each task. A note an agent wants to keep is held for your OK by default, and agents are told never to save anything they read on a web page, so a page can't plant a standing instruction. Anything that looks like a password, key or card number is refused. A picture an agent designs arrives as a drawing (SVG). It's checked before it's kept: anything that isn't a plain drawing, such as scripts, links or files from outside, is turned away, and it's only ever shown as an image. A picture or video you attach to a post is copied into the app's own data folder, sent only with that post and deleted once the post is out or turned down.
 - Connected accounts use the standard browser sign-in for desktop apps (OAuth on a local port, with PKCE where the service supports it). Keys and sign-ins are encrypted with the operating system's keychain and never reach the app's window. Gmail is asked only for permission to send and to see your address. LinkedIn is asked only for permission to post and to see your name. Facebook is asked only for the Pages you choose to share and permission to post to them, and Instagram for permission to publish to the account linked to your Page. The website connection signs in as your site's own admin with your email and password, keeps the sign-in but never the password, and only adds blog posts as drafts for your site's own publish step to accept or turn down.
+- With **On Anthropic's cloud** chosen, each task runs as a session on [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) under your own key. The session gets web search (for the agents that have it) and the same `request_approval`, leads and memory tools as on your computer. Those tools are answered by this app, not by the cloud, so the session waits for the app to carry them out and nothing that touches your accounts or your lists happens anywhere else. The cloud container's own tools for running commands and reading or writing files are switched off on every session. The app also refuses any request to use one. Your account sign-ins are never sent there. The app keeps the session's id with the task, so after a restart it reads back what happened and carries on without doing anything twice.
 - If a request is declined by Claude's safety checks, the API retries it on a suitable fallback model automatically.
 
 ## Adding an agent

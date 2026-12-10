@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { DEFAULT_SEARCH_LIMIT, SEARCH_LIMITS, type Settings } from '@shared/types'
+import { CLOUD_CAPS, DEFAULT_CLOUD_CAP, DEFAULT_SEARCH_LIMIT, SEARCH_LIMITS, type Settings } from '@shared/types'
 import { useOffice } from '../store'
 import { Connections } from './Connections'
 
@@ -45,6 +45,9 @@ export function SettingsPanel() {
   const settings = useOffice((s) => s.snap?.settings)
   if (!settings) return null
   const update = (patch: Partial<Omit<Settings, 'hasApiKey'>>) => window.office.updateSettings(patch)
+  const onCloud = settings.runsOn === 'cloud'
+  const capLabel = (dollars: number) =>
+    dollars === 0 ? 'No cap' : '$' + dollars + (dollars === DEFAULT_CLOUD_CAP ? ' (default)' : '')
 
   return (
     <div className="settings">
@@ -65,6 +68,44 @@ export function SettingsPanel() {
             </p>
             <ApiKeyForm />
           </>
+        )}
+      </section>
+
+      <section className="where">
+        <h3>Where your team works</h3>
+        <select value={onCloud ? 'cloud' : 'computer'} onChange={(e) => update({ runsOn: e.target.value as Settings['runsOn'] })}>
+          <option value="computer">On this computer</option>
+          <option value="cloud">On Anthropic's cloud (beta)</option>
+        </select>
+        {onCloud ? (
+          <>
+            <p className="muted">
+              Agents keep working after you close the app or switch your computer off. They do their research and
+              writing there, then wait for you to open the app before anything goes into your Approvals, Leads or
+              Memory. Nothing is ever sent from the cloud: posts and emails still only go out from this app, after
+              your OK.
+            </p>
+            <p className="muted small">
+              This uses Anthropic's hosted agents, which are in beta. Anthropic adds a small charge to your key for each
+              hour an agent is working there, on top of the usual Claude usage.
+            </p>
+            <label className="cap">
+              <span>The most one task can spend</span>
+              <select value={settings.cloudCap ?? DEFAULT_CLOUD_CAP} onChange={(e) => update({ cloudCap: Number(e.target.value) })}>
+                {CLOUD_CAPS.map((dollars) => (
+                  <option key={dollars} value={dollars}>
+                    {capLabel(dollars)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="muted small">
+              Counted at Anthropic's list prices. A task that reaches it stops and tells you. On the cloud this is the
+              hard stop: the web search limit below is something the agent is told to keep to, not a lock.
+            </p>
+          </>
+        ) : (
+          <p className="muted">Agents work while this app is open. Closing it stops them, and they start again when you're back.</p>
         )}
       </section>
 
