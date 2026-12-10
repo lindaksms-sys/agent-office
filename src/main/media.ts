@@ -1,4 +1,4 @@
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { mediaProblem, mediaType } from '@shared/media'
 import type { ApprovalMedia, ConnectionId } from '@shared/types'
@@ -58,6 +58,30 @@ export function storeMedia(dir: string, approvalId: string, sourcePath: string, 
   }
   mkdirSync(dir, { recursive: true })
   copyFileSync(sourcePath, fileFor(dir, approvalId))
+  return media
+}
+
+/** True when these bytes are a PNG picture. */
+export function isPng(data: Uint8Array): boolean {
+  return data.length > 8 && looksLike('image/png', Buffer.from(data.subarray(0, 12)))
+}
+
+/** True when these bytes are a JPEG picture. */
+export function isJpeg(data: Uint8Array): boolean {
+  return data.length > 8 && looksLike('image/jpeg', Buffer.from(data.subarray(0, 12)))
+}
+
+/**
+ * Keeps a picture an agent designed, already turned into a PNG, as the file that goes out with the post.
+ * The bytes come from the app's window, so they're checked like any other file.
+ */
+export function storeDesign(dir: string, approvalId: string, name: string, png: Uint8Array, target: ConnectionId | null): ApprovalMedia {
+  if (!isPng(png)) throw new Error("That picture couldn't be made into a PNG.")
+  const media: ApprovalMedia = { kind: 'image', mime: 'image/png', name: name.slice(0, 200), size: png.length, designed: true }
+  const problem = mediaProblem(target, media)
+  if (problem) throw new Error(problem)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(fileFor(dir, approvalId), png)
   return media
 }
 

@@ -14,13 +14,13 @@ interface Reply {
 
 /** A stand-in for Claude that gives the next canned reply each time it's called and keeps what it was sent. */
 function fakeClaude(replies: Reply[]) {
-  const requests: { messages: { role: string; content: unknown }[]; system: string }[] = []
+  const requests: { messages: { role: string; content: unknown }[]; system: string; tools: { name?: string; input_schema?: { required?: string[] } }[] }[] = []
   const client = {
     beta: {
       messages: {
-        stream(params: { messages: { role: string; content: unknown }[]; system: string }) {
+        stream(params: { messages: { role: string; content: unknown }[]; system: string; tools: { name?: string }[] }) {
           // Copy the conversation as it was at this call: the runner keeps adding to the same list.
-          requests.push({ system: params.system, messages: [...params.messages] })
+          requests.push({ system: params.system, messages: [...params.messages], tools: params.tools })
           const reply = replies[requests.length - 1]
           if (!reply) throw new Error('Claude was called more often than the test expected')
           const handlers: Record<string, ((arg: never) => void)[]> = {}
@@ -47,7 +47,7 @@ function fakeClaude(replies: Reply[]) {
 function callbacks() {
   const shown: string[] = []
   const statuses: string[] = []
-  const approvals: { channel: string; destination: string; content: string; reason: string }[] = []
+  const approvals: { channel: string; destination: string; content: string; reason: string; design?: string }[] = []
   const cb: RunCallbacks = {
     onStatus: (_activity, status) => void statuses.push(status),
     onText: (delta) => void shown.push(delta),
@@ -181,5 +181,71 @@ describe('getting finished pieces into Approvals', () => {
       expect(a.systemPrompt).toContain('call request_approval in that same answer')
       expect(a.systemPrompt).toContain('A follow-up from the user carries on the same piece of work')
     }
+  })
+})
+
+describe('a picture designed for a post', () => {
+  const PICTURE = '<svg viewBox="0 0 1200 1200"><rect width="1200" height="1200" fill="#123"/><text x="90" y="600" font-size="72">Shipped</text></svg>'
+  const KEPT = PICTURE.replace('<svg', '<svg width="1200" height="1200" xmlns="http://www.w3.org/2000/svg"')
+  const fields = (r: { requests: { tools: { name?: string; input_schema?: { required?: string[] } }[] }[] }) =>
+    r.requests[0].tools.find((t) => t.name === 'request_approval')?.input_schema?.required
+
+  it('is asked for from the social agent only, with how to draw one', async () => {
+    const done: Reply[] = [{ content: [{ type: 'text', text: 'What did you ship this week?' }], stop_reason: 'end_turn' }]
+    // The social agent is asked once more whether anything was left out of Approvals, hence the second reply.
+    const social = run(sol, task(), [...done, { content: [{ type: 'text', text: 'Nothing is ready yet.' }], stop_reason: 'end_turn' }])
+    await social.result
+    expect(fields(social)).toContain('picture')
+    expect(social.requests[0].system).toMatch(/one complete SVG document/)
+    const research = run(rae, task({ assignee: 'research', workedBy: 'research' }), done)
+    await research.result
+    expect(fields(research)).not.toContain('picture')
+    expect(research.requests[0].system).not.toMatch(/SVG/)
+  })
+
+  it('goes onto the approval, tidied, and the agent is told it went with the post', async () => {
+    const r = run(sol, task(), [
+      { content: [{ type: 'tool_use', id: 'u1', name: 'request_approval', input: { ...post, picture: PICTURE } }], stop_reason: 'tool_use' },
+      { content: [{ type: 'text', text: 'It is waiting for approval, with a picture.' }], stop_reason: 'end_turn' }
+    ])
+    await r.result
+    expect(r.approvals).toEqual([{ ...post, design: KEPT }])
+    expect(JSON.stringify(r.requests[1].messages.at(-1))).toMatch(/with your picture/)
+  })
+
+  it('is left off when the agent sends an empty one', async () => {
+    const r = run(sol, task(), [
+      { content: [{ type: 'tool_use', id: 'u1', name: 'request_approval', input: { ...post, picture: '  ' } }], stop_reason: 'tool_use' },
+      { content: [{ type: 'text', text: 'Waiting for approval.' }], stop_reason: 'end_turn' }
+    ])
+    await r.result
+    expect(r.approvals).toEqual([post])
+  })
+
+  it('is sent back to be fixed when it cannot be shown, and nothing is queued until it can', async () => {
+    const r = run(sol, task(), [
+      {
+        content: [{ type: 'tool_use', id: 'u1', name: 'request_approval', input: { ...post, picture: '<svg viewBox="0 0 1200 1200"><script>x</script></svg>' } }],
+        stop_reason: 'tool_use'
+      },
+      { content: [{ type: 'tool_use', id: 'u2', name: 'request_approval', input: { ...post, picture: PICTURE } }], stop_reason: 'tool_use' },
+      { content: [{ type: 'text', text: 'Waiting for approval.' }], stop_reason: 'end_turn' }
+    ])
+    const result = await r.result
+    const sentBack = JSON.stringify(r.requests[1].messages.at(-1))
+    expect(sentBack).toMatch(/Nothing was queued/)
+    expect(sentBack).toMatch(/Scripts are not allowed/)
+    expect(sentBack).toMatch(/"is_error":true/)
+    expect(r.approvals).toEqual([{ ...post, design: KEPT }])
+    expect(result.approvalsRequested).toBe(1)
+  })
+
+  it('is ignored from an agent that does not design', async () => {
+    const r = run(rae, task({ assignee: 'research', workedBy: 'research' }), [
+      { content: [{ type: 'tool_use', id: 'u1', name: 'request_approval', input: { ...post, picture: PICTURE } }], stop_reason: 'tool_use' },
+      { content: [{ type: 'text', text: 'Waiting for approval.' }], stop_reason: 'end_turn' }
+    ])
+    await r.result
+    expect(r.approvals).toEqual([post])
   })
 })

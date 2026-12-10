@@ -192,7 +192,10 @@ button.link { background: none; border: 0; padding: 0; color: #7fb2ff; text-deco
 
 .media { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; width: 100%; }
 .media img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line, #2a2f3a); }
+.media img { cursor: zoom-in; }
+.media img.design { width: 150px; height: auto; object-fit: contain; }
+.media img.big { width: 100%; height: auto; object-fit: contain; cursor: zoom-out; }
 .media-about { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .media-about strong { overflow-wrap: anywhere; }
-.media-actions { display: flex; gap: 8px; align-items: center; }
+.media-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .media .warn { flex-basis: 100%; }

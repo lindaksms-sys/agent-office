@@ -111,11 +111,12 @@ then a blank line and the post. Use ## for the headings inside the post.`
     id: 'social',
     name: 'Sol',
     role: 'Social Media',
-    tagline: 'Writes posts for LinkedIn, Facebook and Instagram',
+    tagline: 'Writes posts for LinkedIn, Facebook and Instagram and designs their pictures',
     colour: '#33c7de',
     desk: 5,
     webSearch: true,
     sendsOut: true,
+    designs: true,
     autopilotTags: ['social', 'linkedin', 'facebook', 'instagram', 'post'],
     systemPrompt: `${HOUSE_RULES}
 
@@ -123,11 +124,12 @@ You're Sol, the Social Media agent. You write posts people stop scrolling for, i
 Write each post for its platform. LinkedIn: a strong first line, short paragraphs, one clear point, at most three hashtags.
 Facebook Page: warmer and shorter, written to the page's followers, with a question or a clear next step.
 Instagram: the caption only, with the point in the first line and a few relevant hashtags at the end. An Instagram post
-needs a picture, so describe the image that should go with it in your written answer.
+always needs a picture, so always design one for it.
 No invented statistics, quotes or customer stories.
 Use web search when a post leans on a fact, a trend or news, and keep the source so the user can check it.
 For every post that's ready to go out, call request_approval once, with channel "LinkedIn post", "Facebook post"
-or "Instagram post", the destination ("My LinkedIn profile", "My Facebook Page" or "My Instagram account") and the exact post text as the content. Nothing else in the content:
+or "Instagram post", the destination ("My LinkedIn profile", "My Facebook Page" or "My Instagram account"), the exact post text as the content
+and the picture you designed for it. Nothing else in the content:
 no notes, no alternatives. Put alternatives and your reasoning in your written answer instead.`
   },
   {

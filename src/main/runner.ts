@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { cleanDesign, DESIGN_BRIEF } from '@shared/design'
 import { cleanLead, leadsForAgent } from '@shared/leads'
 import { pendingFollowUp, taskConversation } from '@shared/tasks'
 import { DEFAULT_SEARCH_LIMIT, type AgentDefinition, type Lead, type NewLead, type Settings, type Task } from '@shared/types'
@@ -8,7 +9,7 @@ export interface RunCallbacks {
   onStatus(activity: 'thinking' | 'researching' | 'writing', status: string): void
   onText(delta: string): void
   /** Called when the agent wants something sent. Returns the approval id. */
-  onApprovalRequest(req: { channel: string; destination: string; content: string; reason: string }): string
+  onApprovalRequest(req: { channel: string; destination: string; content: string; reason: string; design?: string }): string
   /** Called when the agent has found a lead. Says whether it was added or was already on the list. */
   onSaveLead(lead: NewLead): { saved: boolean; total: number }
   /** The leads list as it stands. */
@@ -35,6 +36,25 @@ const APPROVAL_TOOL: Anthropic.Beta.BetaTool = {
       destination: { type: 'string', description: 'Recipient or place, e.g. an email address or "Company LinkedIn page".' },
       content: { type: 'string', description: 'The exact text to send.' },
       reason: { type: 'string', description: 'One line on why this should be sent.' }
+    }
+  }
+}
+
+/** The same tool for agents that design pictures: one more field, a drawing to go with a post. */
+const APPROVAL_TOOL_WITH_PICTURE: Anthropic.Beta.BetaTool = {
+  ...APPROVAL_TOOL,
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['channel', 'destination', 'content', 'reason', 'picture'],
+    properties: {
+      ...(APPROVAL_TOOL.input_schema.properties as Record<string, unknown>),
+      picture: {
+        type: 'string',
+        description:
+          'A picture you designed to go with a social post, as one complete SVG document. An empty string for no picture, ' +
+          'and always an empty string for anything that is not a LinkedIn, Facebook or Instagram post.'
+      }
     }
   }
 }
@@ -151,10 +171,11 @@ async function runInner(
   cb: RunCallbacks,
   signal?: AbortSignal
 ): Promise<RunResult> {
-  const tools: Anthropic.Beta.BetaToolUnion[] = [APPROVAL_TOOL]
+  const tools: Anthropic.Beta.BetaToolUnion[] = [agent.designs ? APPROVAL_TOOL_WITH_PICTURE : APPROVAL_TOOL]
   if (agent.leads) tools.push(LIST_LEADS_TOOL)
   if (agent.leads === 'write') tools.push(SAVE_LEAD_TOOL)
   let system = agent.systemPrompt
+  if (agent.designs) system += `\n\n${DESIGN_BRIEF}`
   if (agent.webSearch) {
     const searches = searchBudget(settings.searchLimit)
     tools.push({ type: 'web_search_20260318', name: 'web_search', max_uses: searches })
@@ -272,17 +293,38 @@ async function runInner(
         if (!fields.every((f) => typeof input[f] === 'string')) {
           return { type: 'tool_result', tool_use_id: use.id, is_error: true, content: 'Invalid input: all fields must be strings.' }
         }
+        // A picture the agent drew to go with it. One that can't be shown is sent back to be fixed, so the
+        // user never gets a post with a broken picture on it.
+        let design: string | undefined
+        const picture = agent.designs && typeof input.picture === 'string' ? input.picture.trim() : ''
+        if (picture) {
+          const checked = cleanDesign(picture)
+          if (typeof checked === 'string') {
+            return {
+              type: 'tool_result',
+              tool_use_id: use.id,
+              is_error: true,
+              content:
+                `Nothing was queued, because the picture can't be used: ${checked} ` +
+                'Fix the picture and call request_approval again with the same post, or pass an empty picture to go without one.'
+            }
+          }
+          design = checked.svg
+        }
         approvalsRequested++
         const id = cb.onApprovalRequest({
           channel: input.channel as string,
           destination: input.destination as string,
           content: input.content as string,
-          reason: input.reason as string
+          reason: input.reason as string,
+          ...(design ? { design } : {})
         })
         return {
           type: 'tool_result',
           tool_use_id: use.id,
-          content: `Queued for the user's approval (id ${id}). It has NOT been sent. Mention in your summary that it's waiting for approval.`
+          content:
+            `Queued for the user's approval (id ${id})${design ? ', with your picture' : ''}. It has NOT been sent. ` +
+            "Mention in your summary that it's waiting for approval."
         }
       })
       messages.push({ role: 'user', content: results })

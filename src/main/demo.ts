@@ -1,3 +1,4 @@
+import { cleanDesign } from '@shared/design'
 import { pendingFollowUp } from '@shared/tasks'
 import type { AgentDefinition, NewLead, Task } from '@shared/types'
 import type { RunCallbacks, RunResult } from './runner'
@@ -10,6 +11,26 @@ const wait = (ms: number, signal?: AbortSignal) =>
       reject(new Error('Stopped.'))
     })
   })
+
+/** A picture of the kind the social agent draws, so demo mode shows one on its post. */
+export const DEMO_PICTURE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1200">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#12343b"/>
+      <stop offset="1" stop-color="#1f6f78"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="1200" fill="url(#sky)"/>
+  <circle cx="1010" cy="210" r="260" fill="#f2a65a" opacity="0.9"/>
+  <circle cx="180" cy="1080" r="200" fill="#ffffff" opacity="0.08"/>
+  <rect x="90" y="330" width="120" height="10" rx="5" fill="#f2a65a"/>
+  <text font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="96" font-weight="700" fill="#ffffff">
+    <tspan x="90" y="500">This is a demo</tspan>
+    <tspan x="90" y="620">picture.</tspan>
+  </text>
+  <text x="90" y="760" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="44" fill="#d7eef0">Nothing has been posted.</text>
+  <text x="90" y="1100" font-family="Georgia, Times New Roman, serif" font-size="36" fill="#f2a65a">Agent Office</text>
+</svg>`
 
 /** Made-up drafts so the approvals queue has something in it for each kind of agent. */
 const DEMO_APPROVALS: Record<string, { channel: string; destination: string; content: string }> = {
@@ -81,7 +102,12 @@ export async function runDemoTask(
   let approvalsRequested = 0
   const demoApproval = DEMO_APPROVALS[agent.id]
   if (demoApproval && !followUp) {
-    cb.onApprovalRequest({ ...demoApproval, reason: 'Shows how approvals work in demo mode' })
+    const picture = agent.designs ? cleanDesign(DEMO_PICTURE) : null
+    cb.onApprovalRequest({
+      ...demoApproval,
+      reason: 'Shows how approvals work in demo mode',
+      ...(picture && typeof picture !== 'string' ? { design: picture.svg } : {})
+    })
     approvalsRequested = 1
   }
   if (agent.leads === 'write' && !followUp) {

@@ -48,7 +48,7 @@ Until the Meta app is published, only you can see what it posts. See step 5 of [
 
 ## Posting
 
-Ask Sol, the social media agent, for an Instagram post. Sol writes the caption and describes a picture that would suit it. When the draft lands in **Approvals**:
+Ask Sol, the social media agent, for an Instagram post. Sol writes the caption and designs a picture for it. Instagram can't take that picture straight from your computer, so click **Save a copy** on the post (it's saved as a JPEG, which is what Instagram wants), put the saved picture somewhere public (see below) and use its link. When the draft lands in **Approvals**:
 
 1. Paste the web address of the picture into **Picture to post with it**.
 2. Press **Approve and post to** your account's name **on Instagram**.

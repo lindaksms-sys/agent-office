@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
-import { AGENTS } from '@shared/agents'
+import { AGENTS, getAgent } from '@shared/agents'
 import { deliveryTarget } from '@shared/delivery'
 import { LEAD_STATUSES, leadsCsv } from '@shared/leads'
 import { mediaEndings, takesMedia, takesVideo } from '@shared/media'
@@ -19,7 +19,7 @@ import {
   reconnectAccount
 } from './connections'
 import { runDemoTask } from './demo'
-import { deleteMedia, previewMedia, pruneMedia, readMedia, storeMedia } from './media'
+import { deleteMedia, isJpeg, isPng, previewMedia, pruneMedia, readMedia, storeDesign, storeMedia } from './media'
 import { Orchestrator } from './orchestrator'
 import { runAgentTask } from './runner'
 import { clearApiKey, initApiKey, loadApiKey, loadState, saveApiKey, saveState } from './store'
@@ -128,6 +128,48 @@ app.whenReady().then(async () => {
   ipcMain.handle('office:media-preview', (_e, id: string) => {
     const approval = orchestrator.snapshot().approvals.find((a) => a.id === String(id))
     return approval?.media ? previewMedia(mediaDir(), approval.id, approval.media) : null
+  })
+  // The agent's own picture arrives from the window as a PNG it made from the drawing on the approval.
+  const pngFrom = (bytes: unknown): Uint8Array | null =>
+    bytes instanceof Uint8Array && bytes.length <= 10 * 1024 * 1024 && isPng(bytes) ? bytes : null
+  const pictureName = (approval: { agentId: string; channel: string }, ending = 'png') =>
+    `Picture by ${getAgent(approval.agentId)?.name ?? 'an agent'} for ${approval.channel.replace(/[^\w -]/g, '').trim().slice(0, 40) || 'post'}.${ending}`
+  ipcMain.handle('office:use-design', (_e, id: string, bytes: unknown) => {
+    const approval = orchestrator.snapshot().approvals.find((a) => a.id === String(id))
+    if (!approval?.design) return { ok: false, error: 'There is no picture on this one.' }
+    // A file the user picked themselves always wins over the agent's picture.
+    if (approval.media) return { ok: true }
+    const png = pngFrom(bytes)
+    if (!png) return { ok: false, error: "That picture couldn't be made into a PNG." }
+    try {
+      const media = storeDesign(mediaDir(), approval.id, pictureName(approval), png, deliveryTarget(approval))
+      if (!orchestrator.setApprovalMedia(approval.id, media)) {
+        deleteMedia(mediaDir(), approval.id)
+        return { ok: false, error: 'This has already gone out or been turned down.' }
+      }
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  ipcMain.handle('office:save-design', async (_e, id: string, bytes: unknown) => {
+    const approval = orchestrator.snapshot().approvals.find((a) => a.id === String(id))
+    // A PNG, or a JPEG when the copy is for Instagram. Nothing else is written to disk.
+    const jpeg = bytes instanceof Uint8Array && bytes.length <= 10 * 1024 * 1024 && isJpeg(bytes)
+    const picture = jpeg ? (bytes as Uint8Array) : pngFrom(bytes)
+    if (!approval?.design || !picture) return null
+    const options = {
+      title: 'Save the picture',
+      defaultPath: join(app.getPath('pictures'), pictureName(approval, jpeg ? 'jpg' : 'png')),
+      filters: [jpeg ? { name: 'Picture (JPEG)', extensions: ['jpg'] } : { name: 'Picture (PNG)', extensions: ['png'] }]
+    }
+    const { canceled, filePath } = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
+    if (canceled || !filePath) return null
+    writeFileSync(filePath, picture)
+    return filePath
+  })
+  ipcMain.handle('office:remove-design', (_e, id: string) => {
+    orchestrator.removeDesign(String(id))
   })
   const signIn = async (work: () => Promise<void>) => {
     try {
