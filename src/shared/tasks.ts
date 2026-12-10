@@ -40,13 +40,16 @@ export interface ConversationTurn {
 
 const NO_OUTPUT = '(No written output.)'
 
+/** A task as the agent is first told about it. */
+export const briefMessage = (title: string, brief: string): string => `Task: ${title}\n\n${brief || '(No extra brief given.)'}`
+
 /**
  * The task as a conversation to send to Claude: the brief, then what the agent wrote and
  * each follow-up in order. It always ends on a user turn, which is the one to answer.
  */
 export function taskConversation(task: Task): ConversationTurn[] {
   const turns: ConversationTurn[] = [
-    { role: 'user', content: `Task: ${task.title}\n\n${task.brief || '(No extra brief given.)'}` }
+    { role: 'user', content: briefMessage(task.title, task.brief) }
   ]
   const followUps = task.followUps ?? []
   // Only a follow-up waiting for an answer makes this a continued conversation.

@@ -6,12 +6,12 @@ import { getAgent } from '@shared/agents'
 import { deliveryTarget } from '@shared/delivery'
 import { LEAD_STATUSES, leadsCsv } from '@shared/leads'
 import { mediaEndings, takesMedia, takesVideo } from '@shared/media'
-import type { ApprovalExtras, ConnectionId, LeadStatus, NewTaskInput, Settings, WebsiteDetails } from '@shared/types'
+import type { ApprovalExtras, ConnectionId, LeadStatus, NewRoutineInput, NewTaskInput, Settings, WebsiteDetails } from '@shared/types'
 import { chooseAccount, connectAccount, connectWebsiteAccount, disconnect, reconnectAccount } from './connections'
 import { setHost } from './host'
 import { electronHost } from './hosts/electron'
 import { deleteMedia, isJpeg, isPng, previewMedia, storeDesign, storeMedia } from './media'
-import { mediaDir, startOffice } from './office'
+import { mediaDir, routineKeeper, startOffice } from './office'
 import type { Orchestrator } from './orchestrator'
 import { clearApiKey, saveApiKey } from './store'
 
@@ -176,6 +176,17 @@ app.whenReady().then(async () => {
     await disconnect(id)
     orchestrator.refresh()
   })
+  ipcMain.handle('office:add-routine', (_e, input: NewRoutineInput) => {
+    const result = orchestrator.addRoutine(input)
+    return 'problem' in result ? { ok: false, error: result.problem } : { ok: true }
+  })
+  ipcMain.handle('office:set-routine-on', (_e, id: string, on: boolean) => orchestrator.setRoutineOn(String(id), !!on))
+  ipcMain.handle('office:run-routine-now', (_e, id: string) => orchestrator.runRoutineNow(String(id)))
+  ipcMain.handle('office:delete-routine', (_e, id: string) => orchestrator.deleteRoutine(String(id)))
+  ipcMain.handle('office:check-routines', async () => {
+    orchestrator.fireDue()
+    await routineKeeper()?.check().catch(() => {})
+  })
   ipcMain.handle('office:set-lead-status', (_e, id: string, status: LeadStatus) => {
     if (LEAD_STATUSES.some((s) => s.value === status)) orchestrator.setLeadStatus(id, status)
   })
@@ -196,9 +207,24 @@ app.whenReady().then(async () => {
     orchestrator.updateSettings(patch)
   )
   ipcMain.handle('office:copy-text', (_e, text: string) => clipboard.writeText(text))
-  ipcMain.handle('office:clear-api-key', () => {
+  ipcMain.handle('office:clear-api-key', async () => {
+    // Routines on Anthropic's cloud would carry on starting, and spending, with nothing here able to reach
+    // them. Stop them first, giving up after a few seconds so a dead connection can't hold the key here.
+    const unknown = { stillGoing: 1, keyRefused: false }
+    const paused = await Promise.race([
+      routineKeeper()?.pauseAll().catch(() => unknown) ?? Promise.resolve({ stillGoing: 0, keyRefused: false }),
+      new Promise<typeof unknown>((done) => setTimeout(() => done(unknown), 10_000))
+    ])
+    if (paused.stillGoing > 0 && !paused.keyRefused) {
+      return {
+        ok: false,
+        error:
+          "Couldn't reach Anthropic to pause your routines there, so your key is still here. They would have kept starting by themselves. Check your internet connection and try again."
+      }
+    }
     clearApiKey()
     orchestrator.refresh()
+    return { ok: true }
   })
   ipcMain.handle('office:set-api-key', async (_e, key: string) => {
     const trimmed = key.trim()
@@ -207,6 +233,8 @@ app.whenReady().then(async () => {
       await new Anthropic({ apiKey: trimmed }).models.list({ limit: 1 })
       await saveApiKey(trimmed)
       orchestrator.refresh()
+      // Routines that were paused on Anthropic's cloud when the last key was taken away start again.
+      routineKeeper()?.nudge(0)
       return { ok: true }
     } catch (err) {
       const message = err instanceof Anthropic.AuthenticationError ? "That key wasn't accepted." : (err as Error).message

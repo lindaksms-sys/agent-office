@@ -64,6 +64,8 @@ export interface Task {
   error?: string
   /** Set while the work is running on Anthropic's cloud. */
   cloud?: CloudRun
+  /** The routine that started this task, if one did. */
+  routineId?: string
   createdAt: number
   updatedAt: number
 }
@@ -255,9 +257,60 @@ export const BLOG_RULES_LIMIT = 6000
 export const SEARCH_LIMITS = [5, 10, 20, 40] as const
 export const DEFAULT_SEARCH_LIMIT = 20
 
+/** How often a routine runs. The times are the user's own clock time. */
+export interface RoutineWhen {
+  every: 'day' | 'weekdays' | 'week'
+  /** The day for a weekly routine: 0 is Sunday, 6 is Saturday. */
+  day: number
+  hour: number
+  minute: number
+}
+
+/** What a routine has on Anthropic's cloud once it's been set up to run there. */
+export interface RoutineCloud {
+  /** The agent made for this routine on Anthropic's side. It carries the prompt and tools each run gets. */
+  agentId: string
+  /** The schedule on Anthropic's side that starts each run. */
+  deploymentId: string
+  /** A fingerprint of what was last sent, so it's only sent again when something changed. */
+  sent: string
+  paused: boolean
+  /** Runs started after this moment haven't been brought onto the task board yet. ISO time. */
+  since: string
+  /** Runs already brought onto the board, newest last. */
+  seen: string[]
+}
+
+/** A task the team starts by itself, over and over, at set times. */
+export interface Routine {
+  id: string
+  title: string
+  brief: string
+  agent: AgentId
+  when: RoutineWhen
+  /** False while the user has paused it. */
+  on: boolean
+  createdAt: number
+  /** Times that come round after this moment are still to run. Moved on by each run, and when it's switched back on. */
+  dueFrom: number
+  /** When it last started, wherever that was. */
+  lastRunAt?: number
+  /** The last thing that went wrong with it, in plain words. Cleared when it next works. */
+  trouble?: string
+  cloud?: RoutineCloud
+}
+
+export interface NewRoutineInput {
+  title: string
+  brief: string
+  agent: AgentId
+  when: RoutineWhen
+}
+
 export interface AppSnapshot {
   agents: AgentRuntimeState[]
   tasks: Task[]
+  routines: Routine[]
   approvals: Approval[]
   leads: Lead[]
   notes: TeamNote[]
@@ -317,12 +370,22 @@ export interface OfficeApi {
   disconnect(id: ConnectionId): Promise<void>
   /** Picks which of a connection's `choices` approved items go to. */
   chooseAccount(id: ConnectionId, choice: string): Promise<void>
+  /** Adds a task the team starts by itself at set times. */
+  addRoutine(input: NewRoutineInput): Promise<{ ok: boolean; error?: string }>
+  /** Pauses a routine, or starts it again. */
+  setRoutineOn(id: string, on: boolean): Promise<void>
+  /** Starts a routine's task now, without waiting for its time. */
+  runRoutineNow(id: string): Promise<void>
+  deleteRoutine(id: string): Promise<void>
+  /** Looks for work routines started on Anthropic's cloud since the app last looked. */
+  checkRoutines(): Promise<void>
   setLeadStatus(id: string, status: LeadStatus): Promise<void>
   deleteLead(id: string): Promise<void>
   /** Saves the leads list as a spreadsheet file. Resolves with where it was saved, or null if cancelled. */
   exportLeads(): Promise<string | null>
   setApiKey(key: string): Promise<{ ok: boolean; error?: string }>
-  clearApiKey(): Promise<void>
+  /** Takes the key off this computer. Refused, with the reason, while routines on Anthropic's cloud can't be paused first. */
+  clearApiKey(): Promise<{ ok: boolean; error?: string }>
   updateSettings(patch: Partial<Omit<Settings, 'hasApiKey'>>): Promise<void>
   copyText(text: string): Promise<void>
 }

@@ -43,6 +43,7 @@ export function ApiKeyForm() {
 
 export function SettingsPanel() {
   const settings = useOffice((s) => s.snap?.settings)
+  const [keyTrouble, setKeyTrouble] = useState('')
   if (!settings) return null
   const update = (patch: Partial<Omit<Settings, 'hasApiKey'>>) => window.office.updateSettings(patch)
   const onCloud = settings.runsOn === 'cloud'
@@ -56,9 +57,17 @@ export function SettingsPanel() {
         {settings.hasApiKey ? (
           <div className="row">
             <span className="pill approved">Key saved securely on this computer</span>
-            <button className="ghost danger" onClick={() => window.office.clearApiKey()}>
+            <button
+              className="ghost danger"
+              onClick={async () => {
+                setKeyTrouble('')
+                const result = await window.office.clearApiKey()
+                if (!result.ok) setKeyTrouble(result.error ?? "The key couldn't be removed.")
+              }}
+            >
               Remove key
             </button>
+            {keyTrouble && <p className="warn small">{keyTrouble}</p>}
           </div>
         ) : (
           <>
