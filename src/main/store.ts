@@ -14,7 +14,8 @@ export const DEFAULT_SETTINGS: PersistedState['settings'] = {
   model: 'claude-opus-5-5',
   effort: 'medium',
   autopilot: false,
-  searchLimit: DEFAULT_SEARCH_LIMIT
+  searchLimit: DEFAULT_SEARCH_LIMIT,
+  blogRules: ''
 }
 
 function dataDir(): string {

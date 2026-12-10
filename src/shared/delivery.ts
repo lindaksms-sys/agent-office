@@ -53,6 +53,15 @@ export function deliveryTarget(approval: Item): ConnectionId | null {
   ) {
     return 'instagram'
   }
+  // A finished article for the user's own site. Not a comment, an outline or a piece for someone else's site.
+  if (
+    /\bblog\b/.test(channel) &&
+    /\b(post|article)\b/.test(channel) &&
+    !/\b(comment|reply|guest|outline|idea|ideas|pitch|brief|plan|linkedin|facebook|instagram|medium|substack)\b/.test(channel) &&
+    !/\b(medium|substack|linkedin|facebook|instagram|wordpress\.com|blogger|guest|newsletter)\b/i.test(approval.destination)
+  ) {
+    return 'website'
+  }
   return null
 }
 
@@ -87,6 +96,12 @@ export function approveLabel(route: ConnectionStatus): { label: string; hint: st
     return {
       label: `Approve and post to @${route.account} on Instagram`,
       hint: `Posts the picture and this caption on @${route.account} straight away`
+    }
+  }
+  if (route.id === 'website') {
+    return {
+      label: `Approve and publish on ${route.account}`,
+      hint: `Publishes it on ${route.account} if it passes your site's own checks. If it doesn't, it's kept there as a draft`
     }
   }
   if (route.id === 'facebook') {

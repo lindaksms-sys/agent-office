@@ -20,6 +20,7 @@ interface SetupOptions {
 function setup(opts: SetupOptions = {}) {
   const saved: unknown[] = []
   const delivered: string[] = []
+  const notes: string[] = []
   let release!: () => void
   const gate = new Promise<void>((r) => (release = r))
   const run = vi.fn(async (_k: string, _a: unknown, _t: unknown, _s: unknown, cb: RunCallbacks) => {
@@ -38,7 +39,7 @@ function setup(opts: SetupOptions = {}) {
     load: () => ({
       tasks: [],
       approvals: [],
-      settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: !!opts.autopilot, searchLimit: 20 },
+      settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: !!opts.autopilot, searchLimit: 20, blogRules: '' },
       ...opts.state
     }),
     save: (s) => saved.push(s),
@@ -48,8 +49,9 @@ function setup(opts: SetupOptions = {}) {
     ...(opts.deliver
       ? {
           // Like the real thing: an Instagram post can only go out once it has a picture.
-          canDeliver: (a) => a.channel === 'Email' || (a.channel === 'Instagram post' && !!a.imageUrl),
-          deliver: async (a, title) => {
+          canDeliver: (a) => a.channel === 'Email' || a.channel === 'Blog post' || (a.channel === 'Instagram post' && !!a.imageUrl),
+          deliver: async (a, title, userNotes) => {
+            notes.push(userNotes)
             delivered.push(a.imageUrl ? `${a.destination}|${title}|${a.imageUrl}` : `${a.destination}|${title}`)
             const result = opts.deliver!()
             if (result instanceof Error) throw result
@@ -59,7 +61,7 @@ function setup(opts: SetupOptions = {}) {
       : {})
   }
   const o = new Orchestrator(deps)
-  return { o, run, release, saved, delivered }
+  return { o, run, release, saved, delivered, notes }
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
@@ -131,7 +133,7 @@ describe('Orchestrator', () => {
       })
       const deps: OrchestratorDeps = {
         agents: AGENTS,
-        load: () => ({ tasks: [], approvals: [], settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: true, searchLimit: 20 } }),
+        load: () => ({ tasks: [], approvals: [], settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: true, searchLimit: 20, blogRules: '' } }),
         save: () => {},
         getApiKey: () => 'test-key',
         run,
@@ -221,7 +223,7 @@ describe('Orchestrator', () => {
       const old = { id: 't', title: 'Old', brief: '', assignee: 'research', workedBy: 'research', tags: [], status: 'done', output: 'x', createdAt: 1, updatedAt: 1 }
       const o = new Orchestrator({
         agents: AGENTS,
-        load: () => ({ tasks: [old as unknown as Task], approvals: [], settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: false, searchLimit: 20 } }),
+        load: () => ({ tasks: [old as unknown as Task], approvals: [], settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: false, searchLimit: 20, blogRules: '' } }),
         save: () => {},
         getApiKey: () => null,
         run: vi.fn(),
@@ -412,6 +414,67 @@ describe('sending approved items', () => {
     await flush()
     expect(delivered[1]).toBe('My Instagram account|Write to Sam|https://cdn.example/loaf.jpg')
     expect(o.snapshot().approvals[0].delivery?.state).toBe('sent')
+  })
+
+  it('remembers when a blog post was approved as a draft only, and never from a turned down one', async () => {
+    const blog = { channel: 'Blog post', destination: 'My website', content: '# Hello\n\nWords', reason: 'Weekly post' }
+    const draft = await awaitingApproval({ deliver: () => 'Saved as a draft', approval: blog })
+    draft.o.decideApproval(draft.id, true, { draftOnly: true })
+    const live = await awaitingApproval({ deliver: () => 'Published', approval: blog })
+    live.o.decideApproval(live.id, true)
+    const no = await awaitingApproval({ deliver: () => 'Published', approval: blog })
+    no.o.decideApproval(no.id, false, { draftOnly: true })
+    await flush()
+    expect(draft.o.snapshot().approvals[0].draftOnly).toBe(true)
+    expect(draft.delivered).toHaveLength(1)
+    expect(live.o.snapshot().approvals[0].draftOnly).toBeUndefined()
+    expect(no.o.snapshot().approvals[0].draftOnly).toBeUndefined()
+    expect(no.delivered).toEqual([])
+  })
+
+  it("sends the user's own words along as notes, and nothing the agent wrote", async () => {
+    const blog = { channel: 'Blog post', destination: 'My website', content: '# Hello\n\nWe saved 40 hours', reason: 'Weekly post' }
+    const ctx = setup({ requestApproval: true, approval: blog, deliver: () => 'Published' })
+    ctx.o.createTask({ title: 'Booking bot write-up', brief: 'It took 3 weeks to build.', assignee: 'marketing', tags: [] })
+    ctx.release()
+    await flush()
+    ctx.o.decideApproval(ctx.o.snapshot().approvals[0].id, true)
+    await flush()
+    expect(ctx.notes).toEqual(['Booking bot write-up\n\nIt took 3 weeks to build.'])
+    expect(ctx.notes[0]).not.toContain('40 hours')
+    expect(ctx.notes[0]).not.toContain('Hello')
+  })
+
+  it('keeps what the user still has to do next to a delivery', async () => {
+    const blog = { channel: 'Blog post', destination: 'My website', content: '# Hello\n\nWords', reason: 'Weekly post' }
+    const ctx = setup({ requestApproval: true, approval: blog })
+    const o = new Orchestrator({
+      agents: AGENTS,
+      load: () => ({ tasks: [], approvals: [], settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: false, searchLimit: 20, blogRules: '' } }),
+      save: () => {},
+      getApiKey: () => 'test-key',
+      run: ctx.run,
+      onChange: () => {},
+      canDeliver: () => true,
+      deliver: async () => ({ detail: 'Saved as a draft on example.com', note: 'Your site wants two headings.' })
+    })
+    o.createTask({ title: 'Post', brief: '', assignee: 'marketing', tags: [] })
+    ctx.release()
+    await flush()
+    o.decideApproval(o.snapshot().approvals[0].id, true)
+    await flush()
+    expect(o.snapshot().approvals[0].delivery).toMatchObject({ state: 'sent', detail: 'Saved as a draft on example.com', note: 'Your site wants two headings.' })
+  })
+
+  it('keeps the house rules for blog posts to a sensible length and hands them to the agent', async () => {
+    const { o, run, release } = setup()
+    o.updateSettings({ blogRules: 'x'.repeat(7000) })
+    expect(o.snapshot().settings.blogRules).toHaveLength(6000)
+    o.updateSettings({ blogRules: 'End with the booking link.' })
+    o.createTask({ title: 'Post', brief: '', assignee: 'marketing', tags: [] })
+    release()
+    await flush()
+    expect(run.mock.calls[0][3]).toMatchObject({ blogRules: 'End with the booking link.' })
   })
 
   it("doesn't resend something that was mid-send when the app closed", () => {

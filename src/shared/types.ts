@@ -104,11 +104,14 @@ export interface Approval {
   delivery?: Delivery
   /** The picture to post with it, as a public web address. The user adds this when approving. Instagram needs one. */
   imageUrl?: string
+  /** Set when the user asked for a blog post to be left as a draft on their website instead of published. */
+  draftOnly?: boolean
 }
 
 /** What the user can add to an item at the moment they approve it. */
 export interface ApprovalExtras {
   imageUrl?: string
+  draftOnly?: boolean
 }
 
 /** How sending an approved item went. */
@@ -119,9 +122,22 @@ export interface Delivery {
   at: number
   /** Where to see what went out, when the service gives one. e.g. a link to the post. */
   link?: string
+  /** Something the user still has to do, e.g. why their website kept a post as a draft. */
+  note?: string
 }
 
-export type ConnectionId = 'gmail' | 'linkedin' | 'facebook' | 'instagram'
+export type ConnectionId = 'gmail' | 'linkedin' | 'facebook' | 'instagram' | 'website'
+
+/** What the user types to connect their website's blog. The password is used once to sign in and never kept. */
+export interface WebsiteDetails {
+  /** Where people read the site, e.g. https://www.example.com */
+  siteUrl: string
+  /** The address of the site's backend, e.g. https://abcd.supabase.co */
+  backendUrl: string
+  publishableKey: string
+  email: string
+  password: string
+}
 
 /** An outside account the user has connected, as the app's window sees it. Never includes keys or tokens. */
 export interface ConnectionStatus {
@@ -156,7 +172,11 @@ export interface Settings {
   autopilot: boolean
   /** The most web searches an agent may make in one go before it has to write up what it has. */
   searchLimit: number
+  /** The user's own rules for blog posts on their website. Agents are given them whenever they write. */
+  blogRules: string
 }
+
+export const BLOG_RULES_LIMIT = 6000
 
 export const SEARCH_LIMITS = [5, 10, 20, 40] as const
 export const DEFAULT_SEARCH_LIMIT = 20
@@ -195,6 +215,8 @@ export interface OfficeApi {
    * Instagram uses the same kind of keys as a Facebook Page: leave both empty to reuse the Page's.
    */
   connect(id: ConnectionId, clientId: string, clientSecret: string, token?: string): Promise<{ ok: boolean; error?: string }>
+  /** Signs in to the user's website as its admin, so approved blog posts can be put on it. */
+  connectWebsite(details: WebsiteDetails): Promise<{ ok: boolean; error?: string }>
   /** Signs in again with the keys already saved, for sign-ins that run out. */
   reconnect(id: ConnectionId): Promise<{ ok: boolean; error?: string }>
   disconnect(id: ConnectionId): Promise<void>

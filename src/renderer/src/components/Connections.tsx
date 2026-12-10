@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react'
-import type { ConnectionId } from '@shared/types'
+import { useEffect, useState, type ReactNode } from 'react'
+import { BLOG_RULES_LIMIT, type ConnectionId } from '@shared/types'
 import { useOffice } from '../store'
 
 const DOCS = 'https://github.com/lindaksms-sys/agent-office/blob/main/docs'
@@ -431,6 +431,149 @@ function InstagramConnection() {
   )
 }
 
+/** The user's own rules for blog posts. Agents are given them, so posts arrive in the shape the site accepts. */
+function BlogRules() {
+  const saved = useOffice((s) => s.snap?.settings.blogRules ?? '')
+  const [rules, setRules] = useState(saved)
+  useEffect(() => setRules(saved), [saved])
+  const changed = rules !== saved
+
+  return (
+    <label className="blog-rules small">
+      <span className="muted">
+        House rules for blog posts. Agents follow these when they write for your site, e.g. how long a post is, how
+        it ends and which links it may use.
+      </span>
+      <textarea
+        rows={5}
+        maxLength={BLOG_RULES_LIMIT}
+        placeholder="One rule per line. Leave empty if your site takes any post."
+        value={rules}
+        onChange={(e) => setRules(e.target.value)}
+      />
+      {changed && (
+        <button type="button" onClick={() => window.office.updateSettings({ blogRules: rules })}>
+          Save house rules
+        </button>
+      )}
+    </label>
+  )
+}
+
+function WebsiteConnection() {
+  const website = useConnection('website')
+  const [siteUrl, setSiteUrl] = useState('')
+  const [backendUrl, setBackendUrl] = useState('')
+  const [publishableKey, setPublishableKey] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  if (website?.connected) {
+    return (
+      <div className="connection">
+        <div className="connection-head">
+          <strong>Website blog</strong>
+          <span className="pill approved">Connected to {website.account}</span>
+        </div>
+        <p className="muted small">
+          When you approve a blog post in Approvals, it's put on this site. Your site's own publish step decides
+          whether it goes live: a post it turns down stays in your site's admin as a draft, with the reasons shown
+          here. Agent Office is signed in as your site's admin and only ever adds blog posts.
+        </p>
+        <BlogRules />
+        <button className="ghost danger" onClick={() => window.office.disconnect('website')}>
+          Disconnect website
+        </button>
+      </div>
+    )
+  }
+
+  const ready = [siteUrl, backendUrl, publishableKey, email, password].every((v) => v.trim() !== '')
+  const connect = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    const res = await window.office.connectWebsite({ siteUrl, backendUrl, publishableKey, email, password })
+    setBusy(false)
+    setPassword('')
+    if (!res.ok) setError(res.error ?? "Couldn't connect.")
+  }
+
+  return (
+    <div className="connection">
+      <div className="connection-head">
+        <strong>Website blog</strong>
+        <span className="pill">Not connected</span>
+      </div>
+      <p className="muted small">
+        Connect a website built on Lovable and the blog posts you approve are put on it. This works for sites that
+        keep their blog in Lovable Cloud and have an admin page you sign in to. Nothing on the site needs to change.
+      </p>
+      <ol className="steps small">
+        <li>
+          Open your site's project in Lovable, switch to the code view and open the file called <code>.env</code>.
+        </li>
+        <li>
+          Copy the value of <code>VITE_SUPABASE_URL</code> into the backend address box and the value of{' '}
+          <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> into the key box, both without the quote marks.
+        </li>
+        <li>Sign in with the email and password you use for your site's admin page.</li>
+      </ol>
+      <p className="muted small">
+        <Link href={`${DOCS}/connect-website.md`}>Step by step guide, and what the site needs</Link>
+      </p>
+      <form className="connect-form" onSubmit={connect}>
+        <input
+          placeholder="Website address, e.g. https://www.example.com"
+          value={siteUrl}
+          onChange={(e) => setSiteUrl(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <input
+          placeholder="Backend address, e.g. https://abcd.supabase.co"
+          value={backendUrl}
+          onChange={(e) => setBackendUrl(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <input
+          placeholder="Publishable key"
+          value={publishableKey}
+          onChange={(e) => setPublishableKey(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <input
+          type="email"
+          placeholder="Admin email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <input
+          type="password"
+          placeholder="Admin password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          autoComplete="off"
+        />
+        <button type="submit" disabled={!ready || busy}>
+          {busy ? 'Signing in…' : 'Sign in to my website'}
+        </button>
+        {error && <p className="error">{error}</p>}
+      </form>
+      <p className="muted small">
+        Your password goes straight to your own site to sign in and isn't saved. What's kept, encrypted on this
+        computer, is the sign-in your site hands back.
+      </p>
+    </div>
+  )
+}
+
 export function Connections() {
   return (
     <section>
@@ -443,7 +586,7 @@ export function Connections() {
       <LinkedInConnection />
       <FacebookConnection />
       <InstagramConnection />
-      <p className="muted small">Website publishing is on the way.</p>
+      <WebsiteConnection />
     </section>
   )
 }

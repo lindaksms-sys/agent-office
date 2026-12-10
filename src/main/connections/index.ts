@@ -2,13 +2,15 @@ import { app, safeStorage, shell } from 'electron'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { deliveryRoute, deliveryTarget, readyToDeliver } from '@shared/delivery'
+import { parseBlogDraft } from '@shared/blog'
 import { parseEmailDraft } from '@shared/email'
-import type { Approval, ConnectionId, ConnectionStatus } from '@shared/types'
+import type { Approval, ConnectionId, ConnectionStatus, WebsiteDetails } from '@shared/types'
 import { connectFacebook, connectFacebookWithToken, postToFacebookPage, selectedPage, type FacebookAccount } from './facebook'
 import { NothingSharedError } from './meta'
 import { connectGmail, revokeGmail, sendGmail, type GmailAccount } from './gmail'
 import { connectInstagram, connectInstagramWithToken, postToInstagram, selectedProfile, type InstagramAccount } from './instagram'
 import { connectLinkedIn, LINKEDIN_EXPIRED, postToLinkedIn, type LinkedInAccount } from './linkedin'
+import { connectWebsite, needsRenewal, publishBlogPost, renewWebsite, signOutWebsite, type WebsiteAccount } from './website'
 
 /** Everything secret about connected accounts. Only ever on disk encrypted, and never sent to the window. */
 interface Secrets {
@@ -16,6 +18,7 @@ interface Secrets {
   linkedin?: LinkedInAccount
   facebook?: FacebookAccount
   instagram?: InstagramAccount
+  website?: WebsiteAccount
 }
 
 const file = () => join(app.getPath('userData'), 'connections.bin')
@@ -75,7 +78,8 @@ export function connectionStatuses(): ConnectionStatus[] {
             choice: secrets.instagram.profileId
           }
         : {})
-    }
+    },
+    { id: 'website', connected: !!secrets.website, account: secrets.website ? new URL(secrets.website.siteUrl).host : '' }
   ]
 }
 
@@ -131,6 +135,41 @@ export async function connectAccount(id: ConnectionId, clientId: string, clientS
   await save()
 }
 
+/**
+ * Signs in to the user's website as its admin and keeps the sign-in (encrypted). The password is passed
+ * straight to the site's own backend and isn't kept anywhere.
+ */
+export async function connectWebsiteAccount(details: WebsiteDetails): Promise<void> {
+  secrets = { ...secrets, website: await connectWebsite(details) }
+  await save()
+}
+
+let renewing: Promise<WebsiteAccount> | null = null
+
+/**
+ * The website sign-in, renewed if it's about to run out. A renewed sign-in replaces the old one for good,
+ * so it's saved before anything uses it, and two things publishing at once share one renewal.
+ */
+async function freshWebsite(): Promise<WebsiteAccount> {
+  const saved = secrets.website
+  if (!saved) throw new Error('The account this would go out through is no longer connected.')
+  if (!needsRenewal(saved, Date.now())) return saved
+  renewing ??= (async () => {
+    try {
+      const renewed = await renewWebsite(saved)
+      // Only keep it if the same site is still connected: the user may have disconnected meanwhile.
+      if (secrets.website?.refreshToken === saved.refreshToken) {
+        secrets = { ...secrets, website: renewed }
+        await save()
+      }
+      return renewed
+    } finally {
+      renewing = null
+    }
+  })()
+  return renewing
+}
+
 /** Picks which Page (or similar) a connection posts to, from the ones the sign-in covers. */
 export async function chooseAccount(id: ConnectionId, choice: string): Promise<void> {
   if (id === 'facebook' && secrets.facebook?.pages.some((p) => p.id === choice)) {
@@ -145,6 +184,8 @@ export async function chooseAccount(id: ConnectionId, choice: string): Promise<v
 
 /** Signs in again with the keys saved the first time, for sign-ins that run out. */
 export async function reconnectAccount(id: ConnectionId): Promise<void> {
+  // The website has no saved keys to sign in with again: its password is never kept.
+  if (id === 'website') throw new Error('Sign in to your website again from its card.')
   const saved = secrets[id]
   if (!saved) throw new Error('Connect this account first.')
   await connectAccount(id, saved.clientId, saved.clientSecret)
@@ -152,6 +193,7 @@ export async function reconnectAccount(id: ConnectionId): Promise<void> {
 
 export async function disconnect(id: ConnectionId): Promise<void> {
   const gmail = id === 'gmail' ? secrets.gmail : undefined
+  const website = id === 'website' ? secrets.website : undefined
   if (!secrets[id]) return
   const { [id]: _gone, ...rest } = secrets
   secrets = rest
@@ -159,6 +201,7 @@ export async function disconnect(id: ConnectionId): Promise<void> {
   // LinkedIn has no way for an app like this to cancel a sign-in, and Facebook's needs a sign-in that isn't
   // kept, so for those forgetting it is all there is to do.
   if (gmail) await revokeGmail(gmail)
+  if (website) await signOutWebsite(website)
 }
 
 /** True when an approved item can go straight out through a connected account. */
@@ -170,7 +213,11 @@ export function canDeliver(approval: Approval): boolean {
  * Sends an item the user has approved. Only the orchestrator calls this, and only from the
  * user's own click on Approve. Resolves with a line saying where it went from.
  */
-export async function deliver(approval: Approval, taskTitle: string): Promise<{ detail: string; link?: string }> {
+export async function deliver(
+  approval: Approval,
+  taskTitle: string,
+  notes = ''
+): Promise<{ detail: string; link?: string; note?: string }> {
   const route = deliveryRoute(approval, connectionStatuses())
   if (route?.id === 'gmail' && secrets.gmail) {
     await sendGmail(secrets.gmail, approval.destination, parseEmailDraft(approval.content, taskTitle))
@@ -187,6 +234,13 @@ export async function deliver(approval: Approval, taskTitle: string): Promise<{ 
   if (route?.id === 'instagram' && secrets.instagram) {
     const link = await postToInstagram(secrets.instagram, approval.content, approval.imageUrl ?? '')
     return { detail: `Posted on Instagram as @${route.account}`, ...(link ? { link } : {}) }
+  }
+  if (route?.id === 'website' && secrets.website) {
+    const account = await freshWebsite()
+    const result = await publishBlogPost(account, parseBlogDraft(approval.content, taskTitle), notes, { draftOnly: approval.draftOnly })
+    if (result.state === 'published') return { detail: `Published on ${route.account}`, ...(result.link ? { link: result.link } : {}) }
+    const why = result.issues?.length ? `Your site wouldn't publish it yet: ${result.issues.join('; ')}. ` : ''
+    return { detail: `Saved as a draft on ${route.account}`, note: `${why}Open your site's admin to check it and publish it.` }
   }
   if (secrets.linkedin && deliveryTarget(approval) === 'linkedin') throw new Error(LINKEDIN_EXPIRED)
   throw new Error('The account this would go out through is no longer connected.')

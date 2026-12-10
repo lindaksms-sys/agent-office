@@ -88,6 +88,16 @@ export function searchBudgetNote(searches: number): string {
   )
 }
 
+/** The user's own rules for blog posts, as the agent is told them. */
+export function blogRulesNote(rules: string): string {
+  return (
+    "The user has house rules for blog posts on their own website. Their site checks every post against them and won't publish " +
+    "one that breaks a rule, so follow all of them whenever you write a blog post for it. If you can't meet a rule with what " +
+    "you've been given, say so in your summary and leave it for the user to fill in. Don't make something up to get past it.\n" +
+    `<blog_house_rules>\n${rules}\n</blog_house_rules>`
+  )
+}
+
 /** Turn API errors into something a non-developer can act on. */
 export function friendlyError(err: unknown): Error {
   if (err instanceof Anthropic.AuthenticationError) return new Error("Your API key wasn't accepted. Check it in Settings.")
@@ -104,7 +114,7 @@ export async function runAgentTask(
   apiKey: string,
   agent: AgentDefinition,
   task: Task,
-  settings: Pick<Settings, 'model' | 'effort' | 'searchLimit'>,
+  settings: Pick<Settings, 'model' | 'effort' | 'searchLimit'> & { blogRules?: string },
   cb: RunCallbacks,
   signal?: AbortSignal
 ): Promise<RunResult> {
@@ -119,7 +129,7 @@ async function runInner(
   apiKey: string,
   agent: AgentDefinition,
   task: Task,
-  settings: Pick<Settings, 'model' | 'effort' | 'searchLimit'>,
+  settings: Pick<Settings, 'model' | 'effort' | 'searchLimit'> & { blogRules?: string },
   cb: RunCallbacks,
   signal?: AbortSignal
 ): Promise<RunResult> {
@@ -135,6 +145,9 @@ async function runInner(
     // Telling the agent its budget lets it plan, so it doesn't run dry halfway through.
     system += `\n\n${searchBudgetNote(searches)}`
   }
+
+  const blogRules = (settings.blogRules ?? '').trim()
+  if (blogRules) system += `\n\n${blogRulesNote(blogRules)}`
 
   // The brief on its own, or the whole conversation so far when this is a follow-up.
   const messages: Anthropic.Beta.BetaMessageParam[] = taskConversation(task)

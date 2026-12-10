@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { getAgent } from '@shared/agents'
+import { parseBlogDraft } from '@shared/blog'
 import { approveLabel, deliveryRoute, isPictureLink, lapsedRoute } from '@shared/delivery'
 import type { Approval } from '@shared/types'
 import { EMPTY_APPROVALS, EMPTY_CONNECTIONS, useOffice } from '../store'
@@ -20,6 +21,11 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   const needsPicture = route?.id === 'instagram'
   const pictureOk = isPictureLink(picture)
 
+  // A blog post goes out as a title, an address and a search summary as well as the words. Show exactly those.
+  const isBlog = route?.id === 'website'
+  const blog = isBlog ? parseBlogDraft(approval.content, task?.title ?? '') : null
+
+  const approveAsDraft = () => window.office.decideApproval(approval.id, true, { draftOnly: true })
   const approve = async () => {
     if (!route) {
       await window.office.copyText(approval.content)
@@ -64,10 +70,31 @@ function ApprovalCard({ approval }: { approval: Approval }) {
             </p>
           )}
           {needsPicture && pictureBox}
+          {blog && route && (
+            <dl className="blog-facts small">
+              <dt className="muted">Title</dt>
+              <dd>{blog.title}</dd>
+              <dt className="muted">Address</dt>
+              <dd>
+                {route.account}/blog/{blog.slug}
+              </dd>
+              <dt className="muted">In search results</dt>
+              <dd>
+                {blog.seoTitle}
+                <br />
+                <span className="muted">{blog.description}</span>
+              </dd>
+            </dl>
+          )}
           <div className="row">
             <button onClick={approve} title={going?.hint} disabled={needsPicture && !pictureOk}>
               {going ? going.label : 'Approve and copy'}
             </button>
+            {isBlog && (
+              <button className="ghost" onClick={approveAsDraft} title="Puts it in your site's admin as a draft. Nothing goes live">
+                Approve and save as a draft
+              </button>
+            )}
             {needsPicture && (
               <button className="ghost" onClick={approveAndCopy} title="Copies the caption so you can post it yourself">
                 Approve and copy
@@ -90,6 +117,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
                   See the post
                 </a>
               )}
+              {approval.delivery.note && <p className="warn small note">{approval.delivery.note}</p>}
               {approval.delivery.state === 'failed' && (
                 <>
                   {needsPicture && pictureBox}
@@ -130,8 +158,8 @@ export function Approvals() {
       <p className="muted">
         Agents never post or send anything on their own. Anything meant for the outside world lands here first.
         Approving an email sends it from your Gmail. Approving a LinkedIn, Facebook or Instagram post publishes it on
-        your profile, Page or account. That's once you've connected them in Settings. Everything else is copied so you can paste it
-        where it needs to go.
+        your profile, Page or account, and approving a blog post puts it on your website. That's once you've
+        connected them in Settings. Everything else is copied so you can paste it where it needs to go.
       </p>
       {pending.length === 0 && <div className="empty">Nothing waiting for your OK.</div>}
       {pending.map((a) => (

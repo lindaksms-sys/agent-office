@@ -4,11 +4,12 @@ import { join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { AGENTS } from '@shared/agents'
 import { LEAD_STATUSES, leadsCsv } from '@shared/leads'
-import type { ApprovalExtras, ConnectionId, LeadStatus, NewTaskInput, Settings } from '@shared/types'
+import type { ApprovalExtras, ConnectionId, LeadStatus, NewTaskInput, Settings, WebsiteDetails } from '@shared/types'
 import {
   canDeliver,
   chooseAccount,
   connectAccount,
+  connectWebsiteAccount,
   connectionStatuses,
   deliver,
   disconnect,
@@ -98,6 +99,17 @@ app.whenReady().then(async () => {
     await chooseAccount(id, String(choice))
     orchestrator.refresh()
   })
+  ipcMain.handle('office:connect-website', (_e, details: WebsiteDetails) =>
+    signIn(() =>
+      connectWebsiteAccount({
+        siteUrl: String(details?.siteUrl ?? ''),
+        backendUrl: String(details?.backendUrl ?? ''),
+        publishableKey: String(details?.publishableKey ?? ''),
+        email: String(details?.email ?? ''),
+        password: String(details?.password ?? '')
+      })
+    )
+  )
   ipcMain.handle('office:reconnect', (_e, id: ConnectionId) => signIn(() => reconnectAccount(id)))
   ipcMain.handle('office:disconnect', async (_e, id: ConnectionId) => {
     await disconnect(id)
