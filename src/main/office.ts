@@ -2,11 +2,11 @@ import { join } from 'node:path'
 import { AGENTS } from '@shared/agents'
 import type { AppSnapshot } from '@shared/types'
 import { canDeliver, connectionStatuses, deliver, initConnections } from './connections'
+import { runTask } from './cloud'
 import { runDemoTask } from './demo'
 import { host } from './host'
 import { deleteMedia, pruneMedia, readMedia } from './media'
 import { Orchestrator } from './orchestrator'
-import { runAgentTask } from './runner'
 import { initApiKey, loadApiKey, loadState, saveState } from './store'
 
 /** Where copies of the pictures and videos attached to posts are kept. */
@@ -33,7 +33,7 @@ export async function startOffice(options: OfficeOptions): Promise<Orchestrator>
     load: loadState,
     save: saveState,
     getApiKey: () => (demo ? 'demo' : loadApiKey()),
-    run: demo ? runDemoTask : runAgentTask,
+    run: demo ? runDemoTask : runTask,
     onChange: options.onChange,
     connections: connectionStatuses,
     canDeliver,

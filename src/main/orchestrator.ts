@@ -5,7 +5,7 @@ import { isPictureLink } from '@shared/delivery'
 import { sameLead } from '@shared/leads'
 import { cleanNote, NOTES_MAX, notesFor, sameNote } from '@shared/memory'
 import { canFollowUp, pendingFollowUp } from '@shared/tasks'
-import { BLOG_RULES_LIMIT } from '@shared/types'
+import { BLOG_RULES_LIMIT, CLOUD_CAPS, DEFAULT_CLOUD_CAP } from '@shared/types'
 import type {
   ApprovalExtras,
   AgentDefinition,
@@ -21,6 +21,8 @@ import type {
   Task,
   TeamNote
 } from '@shared/types'
+import type { CloudSetup } from './cloud'
+import { DETACH, Detached } from './detach'
 import type { RunCallbacks, RunResult } from './runner'
 
 /** Everything that's kept between runs of the app. */
@@ -31,6 +33,8 @@ export interface OfficeState {
   leads?: Lead[]
   /** What the team remembers between tasks. Missing in files saved before memory existed. */
   notes?: TeamNote[]
+  /** What the app has set up on Anthropic's cloud. Missing until the first task runs there. */
+  cloud?: CloudSetup
   settings: Omit<Settings, 'hasApiKey'>
 }
 
@@ -43,7 +47,7 @@ export interface OrchestratorDeps {
     apiKey: string,
     agent: AgentDefinition,
     task: Task,
-    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules'> & { notes?: TeamNote[] },
+    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules' | 'runsOn' | 'cloudCap'> & { notes?: TeamNote[] },
     cb: RunCallbacks,
     signal: AbortSignal
   ): Promise<RunResult>
@@ -77,6 +81,7 @@ export class Orchestrator {
   private approvals: Approval[]
   private leads: Lead[]
   private notes: TeamNote[]
+  private cloud: CloudSetup
   private settings: Omit<Settings, 'hasApiKey'>
   private runtime = new Map<string, AgentRuntimeState>()
   private running = new Map<string, AbortController>()
@@ -85,11 +90,14 @@ export class Orchestrator {
   constructor(private deps: OrchestratorDeps) {
     const state = deps.load()
     // Anything that was mid-flight when the app closed goes back on the board.
-    // A follow-up stays with the agent who did the original work.
+    // A follow-up stays with the agent who did the original work, and so does work that carried on
+    // on Anthropic's cloud while the app was closed: the same agent picks it back up where it got to.
     this.tasks = state.tasks
       .map((t) => ({ ...t, followUps: t.followUps ?? [] }))
       .map((t) =>
-        t.status === 'in-progress' ? { ...t, status: 'backlog', workedBy: pendingFollowUp(t) ? t.workedBy : null } : t
+        t.status === 'in-progress'
+          ? { ...t, status: 'backlog', workedBy: pendingFollowUp(t) || t.cloud ? t.workedBy : null }
+          : t
       )
     // A send that was cut off when the app closed may or may not have gone. Say so instead of guessing.
     this.approvals = state.approvals.map((a) =>
@@ -106,6 +114,7 @@ export class Orchestrator {
     )
     this.leads = state.leads ?? []
     this.notes = state.notes ?? []
+    this.cloud = state.cloud ?? { agents: {} }
     this.settings = state.settings
     for (const a of deps.agents) {
       this.runtime.set(a.id, { id: a.id, activity: 'resting', taskId: null, status: this.idleStatus(a.id), liveOutput: '', log: [] })
@@ -135,7 +144,14 @@ export class Orchestrator {
   }
 
   private persist(): void {
-    this.deps.save({ tasks: this.tasks, approvals: this.approvals, leads: this.leads, notes: this.notes, settings: this.settings })
+    this.deps.save({
+      tasks: this.tasks,
+      approvals: this.approvals,
+      leads: this.leads,
+      notes: this.notes,
+      ...(this.cloud.environmentId ? { cloud: this.cloud } : {}),
+      settings: this.settings
+    })
   }
 
   /** Batches updates so streaming text doesn't flood the renderer. */
@@ -199,8 +215,9 @@ export class Orchestrator {
   retryTask(id: string): void {
     const task = this.tasks.find((t) => t.id === id)
     if (!task) return
-    if (pendingFollowUp(task)) {
+    if (pendingFollowUp(task) || task.cloud) {
       // Only the follow-up failed, so keep the earlier work and have the same agent try it again.
+      // The same goes for work the app lost touch with on Anthropic's cloud: go back to it, don't start over.
       this.updateTask(id, { status: 'backlog', error: undefined })
     } else {
       this.updateTask(id, { status: 'backlog', error: undefined, output: '', followUps: [], workedBy: null })
@@ -409,6 +426,9 @@ export class Orchestrator {
     this.settings = { ...this.settings, ...patch }
     this.settings.blogRules = String(this.settings.blogRules ?? '').slice(0, BLOG_RULES_LIMIT)
     this.settings.memoryMode = this.settings.memoryMode === 'keep' ? 'keep' : 'ask'
+    this.settings.runsOn = this.settings.runsOn === 'cloud' ? 'cloud' : 'computer'
+    const cap = Number(this.settings.cloudCap)
+    this.settings.cloudCap = (CLOUD_CAPS as readonly number[]).includes(cap) ? cap : DEFAULT_CLOUD_CAP
     this.persist()
     this.emit(true)
     this.schedule()
@@ -430,7 +450,7 @@ export class Orchestrator {
     for (const task of this.tasks) {
       if (task.status !== 'backlog') continue
       let agent: AgentDefinition | null = null
-      if (pendingFollowUp(task) && task.workedBy) {
+      if ((pendingFollowUp(task) || task.cloud) && task.workedBy) {
         agent = this.deps.agents.find((a) => a.id === task.workedBy) ?? null
       } else if (task.assignee) {
         agent = this.deps.agents.find((a) => a.id === task.assignee) ?? null
@@ -452,12 +472,16 @@ export class Orchestrator {
     const controller = new AbortController()
     this.running.set(task.id, controller)
     const followUp = !!pendingFollowUp(task)
+    /** Work that's already under way on Anthropic's cloud, from before the app was last closed. */
+    const goingBack = !!task.cloud
     // A follow-up keeps the earlier output; a fresh run starts from nothing.
     this.updateTask(task.id, { status: 'in-progress', workedBy: agent.id, error: undefined, ...(followUp ? {} : { output: '' }) })
     this.setAgent(
       agent.id,
       { activity: 'thinking', taskId: task.id, status: `Starting "${task.title}"`, liveOutput: '' },
-      followUp
+      goingBack
+        ? `Went back to "${task.title}" on Anthropic's cloud`
+        : followUp
         ? `Picked up your follow-up on "${task.title}"`
         : task.assignee
           ? `Picked up "${task.title}"`
@@ -476,6 +500,8 @@ export class Orchestrator {
           effort: this.settings.effort,
           searchLimit: this.settings.searchLimit,
           blogRules: this.settings.blogRules,
+          runsOn: this.settings.runsOn,
+          cloudCap: this.settings.cloudCap,
           // The notes as they stand when the work starts. A note kept halfway through applies from the next task.
           notes: notesFor(agent.id, this.notes)
         },
@@ -530,6 +556,22 @@ export class Orchestrator {
               this.emit(true)
             }
             return result
+          },
+          cloud: {
+            setup: () => ({ ...this.cloud, agents: { ...this.cloud.agents } }),
+            saveSetup: (setup) => {
+              this.cloud = setup
+              this.persist()
+            },
+            saveRun: (run) => {
+              // Not through updateTask: where the work lives isn't a change the board should re-sort on.
+              this.tasks = this.tasks.map((t) => {
+                if (t.id !== task.id) return t
+                const { cloud: _was, ...rest } = t
+                return run ? { ...rest, cloud: run } : rest
+              })
+              this.persist()
+            }
           }
         },
         controller.signal
@@ -555,6 +597,8 @@ export class Orchestrator {
             : `Finished "${task.title}"`
       )
     } catch (err) {
+      // The app is closing and the work is carrying on without it. Leave everything as it is for next time.
+      if (err instanceof Detached || controller.signal.reason === DETACH) return
       const message = err instanceof Error ? err.message : String(err)
       if (this.tasks.some((t) => t.id === task.id)) {
         this.updateTask(task.id, { status: 'failed', error: message })
@@ -568,7 +612,8 @@ export class Orchestrator {
     }
   }
 
+  /** Called when the app is closing. Work on this computer stops. Work on Anthropic's cloud is only left to get on with it. */
   stopAll(): void {
-    for (const c of this.running.values()) c.abort()
+    for (const c of this.running.values()) c.abort(DETACH)
   }
 }

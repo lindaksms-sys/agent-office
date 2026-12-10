@@ -64,8 +64,13 @@ function TaskCard({ task }: { task: Task }) {
         <span className="title">{task.title}</span>
         <span className="muted small">{agent ? agent.name : 'Unassigned'}</span>
       </button>
-      {(task.tags.length > 0 || waiting) && (
+      {(task.tags.length > 0 || waiting || task.cloud) && (
         <div className="tags">
+          {task.cloud && (
+            <span className="tag cloud" title="This carries on if you close the app. What it finishes waits here for you.">
+              on Anthropic's cloud
+            </span>
+          )}
           {waiting && <span className="tag follow">follow-up</span>}
           {task.tags.map((t) => (
             <span key={t} className="tag">

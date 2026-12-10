@@ -58,3 +58,27 @@ export function taskConversation(task: Task): ConversationTurn[] {
   })
   return turns
 }
+
+/**
+ * The same conversation as one message, for a place that only takes the user's side to start with.
+ * A task with no follow-up waiting is just its brief.
+ */
+export function taskAsOneMessage(task: Task): string {
+  const turns = taskConversation(task)
+  if (turns.length === 1) return turns[0].content
+  const earlier = turns
+    .slice(0, -1)
+    .map((turn, i) =>
+      turn.role === 'assistant'
+        ? `<your_answer>\n${turn.content}\n</your_answer>`
+        : i === 0
+          ? `<task>\n${turn.content}\n</task>`
+          : `<follow_up>\n${turn.content}\n</follow_up>`
+    )
+    .join('\n\n')
+  return (
+    "You're picking a piece of your own work back up. Here's everything so far, oldest first.\n\n" +
+    `${earlier}\n\n` +
+    `Now answer this, as the same piece of work:\n\n${turns[turns.length - 1].content}`
+  )
+}

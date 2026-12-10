@@ -1,13 +1,16 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { CloudSetup } from './cloud'
 import { host } from './host'
-import { DEFAULT_SEARCH_LIMIT, type Approval, type Lead, type Settings, type Task, type TeamNote } from '@shared/types'
+import { DEFAULT_CLOUD_CAP, DEFAULT_SEARCH_LIMIT, type Approval, type Lead, type Settings, type Task, type TeamNote } from '@shared/types'
 
 export interface PersistedState {
   tasks: Task[]
   approvals: Approval[]
   leads: Lead[]
   notes: TeamNote[]
+  /** What the app has set up on Anthropic's cloud. Missing until the first task runs there. */
+  cloud?: CloudSetup
   settings: Omit<Settings, 'hasApiKey'>
 }
 
@@ -17,7 +20,9 @@ export const DEFAULT_SETTINGS: PersistedState['settings'] = {
   autopilot: false,
   searchLimit: DEFAULT_SEARCH_LIMIT,
   blogRules: '',
-  memoryMode: 'ask'
+  memoryMode: 'ask',
+  runsOn: 'computer',
+  cloudCap: DEFAULT_CLOUD_CAP
 }
 
 function dataDir(): string {
@@ -37,6 +42,7 @@ export function loadState(): PersistedState {
       approvals: raw.approvals ?? [],
       leads: raw.leads ?? [],
       notes: raw.notes ?? [],
+      ...(raw.cloud ? { cloud: raw.cloud } : {}),
       settings: { ...DEFAULT_SETTINGS, ...(raw.settings ?? {}) }
     }
   } catch {
