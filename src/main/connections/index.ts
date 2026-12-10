@@ -4,12 +4,14 @@ import { join } from 'node:path'
 import { deliveryRoute, deliveryTarget, readyToDeliver } from '@shared/delivery'
 import { parseBlogDraft } from '@shared/blog'
 import { parseEmailDraft } from '@shared/email'
+import { mediaProblem } from '@shared/media'
 import type { Approval, ConnectionId, ConnectionStatus, WebsiteDetails } from '@shared/types'
 import { connectFacebook, connectFacebookWithToken, postToFacebookPage, selectedPage, type FacebookAccount } from './facebook'
 import { NothingSharedError } from './meta'
 import { connectGmail, revokeGmail, sendGmail, type GmailAccount } from './gmail'
 import { connectInstagram, connectInstagramWithToken, postToInstagram, selectedProfile, type InstagramAccount } from './instagram'
 import { connectLinkedIn, LINKEDIN_EXPIRED, postToLinkedIn, type LinkedInAccount } from './linkedin'
+import type { MediaFile } from '../media'
 import { connectWebsite, needsRenewal, publishBlogPost, renewWebsite, signOutWebsite, type WebsiteAccount } from './website'
 
 /** Everything secret about connected accounts. Only ever on disk encrypted, and never sent to the window. */
@@ -216,20 +218,27 @@ export function canDeliver(approval: Approval): boolean {
 export async function deliver(
   approval: Approval,
   taskTitle: string,
-  notes = ''
+  notes = '',
+  media?: MediaFile
 ): Promise<{ detail: string; link?: string; note?: string }> {
   const route = deliveryRoute(approval, connectionStatuses())
+  // A file the user attached must go out with the post or not at all: never post the words without it.
+  if (media && route) {
+    const problem = mediaProblem(route.id, media)
+    if (problem) throw new Error(problem)
+  }
+  const withIt = media ? ` with your ${media.kind === 'video' ? 'video' : 'picture'}` : ''
   if (route?.id === 'gmail' && secrets.gmail) {
     await sendGmail(secrets.gmail, approval.destination, parseEmailDraft(approval.content, taskTitle))
     return { detail: `Sent from ${secrets.gmail.email}` }
   }
   if (route?.id === 'linkedin' && secrets.linkedin) {
-    const link = await postToLinkedIn(secrets.linkedin, approval.content)
-    return { detail: `Posted on LinkedIn as ${secrets.linkedin.name}`, ...(link ? { link } : {}) }
+    const link = await postToLinkedIn(secrets.linkedin, approval.content, fetch, Date.now, media)
+    return { detail: `Posted on LinkedIn as ${secrets.linkedin.name}${withIt}`, ...(link ? { link } : {}) }
   }
   if (route?.id === 'facebook' && secrets.facebook) {
-    const link = await postToFacebookPage(secrets.facebook, approval.content)
-    return { detail: `Posted on Facebook as ${route.account}`, ...(link ? { link } : {}) }
+    const link = await postToFacebookPage(secrets.facebook, approval.content, fetch, media)
+    return { detail: `Posted on Facebook as ${route.account}${withIt}`, ...(link ? { link } : {}) }
   }
   if (route?.id === 'instagram' && secrets.instagram) {
     const link = await postToInstagram(secrets.instagram, approval.content, approval.imageUrl ?? '')

@@ -11,6 +11,7 @@ import type {
   AgentRuntimeState,
   AppSnapshot,
   Approval,
+  ApprovalMedia,
   ConnectionStatus,
   Lead,
   LeadStatus,
@@ -51,6 +52,8 @@ export interface OrchestratorDeps {
   /** Sends an approved item. Resolves with a line saying where it went from, or throws with why it didn't go. */
   /** `notes` is what the user wrote about the work: the brief and their follow-ups, never an agent's words. */
   deliver?(approval: Approval, taskTitle: string, notes: string): Promise<{ detail: string; link?: string; note?: string }>
+  /** Throws away the stored copy of a file attached to an approval, once it's no longer needed. */
+  dropMedia?(approvalId: string): void
 }
 
 const LOG_LIMIT = 40
@@ -178,6 +181,9 @@ export class Orchestrator {
   deleteTask(id: string): void {
     this.running.get(id)?.abort()
     this.tasks = this.tasks.filter((t) => t.id !== id)
+    for (const a of this.approvals) {
+      if (a.taskId === id && a.status === 'pending' && a.media) this.deps.dropMedia?.(a.id)
+    }
     this.approvals = this.approvals.filter((a) => a.taskId !== id || a.status !== 'pending')
     this.persist()
     this.emit(true)
@@ -227,6 +233,11 @@ export class Orchestrator {
       ...(approve ? pictureFrom(extras) : {}),
       ...(approve && extras?.draftOnly === true ? { draftOnly: true } : {})
     }
+    // A turned-down post's picture or video isn't going anywhere.
+    if (!approve && approval.media) {
+      delete approval.media
+      this.deps.dropMedia?.(id)
+    }
     this.approvals = this.approvals.map((a) => (a.id === id ? approval : a))
     this.setAgent(
       approval.agentId,
@@ -254,6 +265,26 @@ export class Orchestrator {
     void this.send(id)
   }
 
+  /**
+   * Notes that the user attached a picture or video to an item, or took it off again. Only while
+   * the item can still go out: waiting for a decision, or approved but not sent. The file itself
+   * is the caller's to keep.
+   */
+  setApprovalMedia(id: string, media: ApprovalMedia | null): boolean {
+    const approval = this.approvals.find((a) => a.id === id)
+    if (!approval) return false
+    const open = approval.status === 'pending' || (approval.status === 'approved' && approval.delivery?.state === 'failed')
+    if (!open) return false
+    this.approvals = this.approvals.map((a) => {
+      if (a.id !== id) return a
+      const { media: _old, ...rest } = a
+      return media ? { ...rest, media: { kind: media.kind, name: media.name, mime: media.mime, size: media.size } } : rest
+    })
+    this.persist()
+    this.emit(true)
+    return true
+  }
+
   private setDelivery(id: string, state: 'sending' | 'sent' | 'failed', detail: string, link?: string, note?: string): void {
     const delivery = { state, detail, at: this.now(), ...(link ? { link } : {}), ...(note ? { note } : {}) }
     this.approvals = this.approvals.map((a) => (a.id === id ? { ...a, delivery } : a))
@@ -275,6 +306,8 @@ export class Orchestrator {
       const task = this.tasks.find((t) => t.id === approval.taskId)
       const { detail, link, note } = await this.deps.deliver(approval, task?.title ?? '', blogNotes(task))
       this.setDelivery(id, 'sent', detail, link, note)
+      // It's out, so the stored copy of any attached file has done its job.
+      if (approval.media) this.deps.dropMedia?.(id)
       this.setAgent(approval.agentId, {}, `The ${what} to ${approval.destination} went out`)
       // Whoever was written to has now been contacted.
       const to = approval.destination.trim().toLowerCase()

@@ -112,6 +112,18 @@ export interface Approval {
   imageUrl?: string
   /** Set when the user asked for a blog post to be left as a draft on their website instead of published. */
   draftOnly?: boolean
+  /** A picture or video from the user's computer to post with it. The file itself is kept by the main process. */
+  media?: ApprovalMedia
+}
+
+/** What the app knows about a file attached to an approval. Never the file's path or contents. */
+export interface ApprovalMedia {
+  kind: 'image' | 'video'
+  /** The file's own name, for showing to the user. */
+  name: string
+  mime: string
+  /** Size in bytes. */
+  size: number
 }
 
 /** What the user can add to an item at the moment they approve it. */
@@ -215,6 +227,14 @@ export interface OfficeApi {
   decideApproval(id: string, approve: boolean, extras?: ApprovalExtras): Promise<void>
   /** Try again to send an approved item that failed to go out, optionally with a different picture. */
   retryDelivery(id: string, extras?: ApprovalExtras): Promise<void>
+  /**
+   * Lets the user pick a picture or video from their computer to go out with a post.
+   * Resolves with null when they closed the file picker without choosing.
+   */
+  attachMedia(approvalId: string): Promise<{ ok: boolean; error?: string } | null>
+  removeMedia(approvalId: string): Promise<void>
+  /** The attached picture as a data: address to show, or null for a video or when there isn't one. */
+  mediaPreview(approvalId: string): Promise<string | null>
   /**
    * Opens the browser to sign in to an account with the user's own keys for that service. Where a
    * service offers it, a sign-in the user made on the service's own site can be passed as `token` instead.

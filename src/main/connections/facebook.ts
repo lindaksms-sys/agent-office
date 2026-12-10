@@ -4,6 +4,7 @@ import {
   checkPastedToken,
   graphGet,
   graphPost,
+  graphUpload,
   longLivedToken,
   META_BUSINESS_SCOPE,
   NothingSharedError,
@@ -77,8 +78,23 @@ export function selectedPage(account: FacebookAccount): FacebookPage | undefined
   return account.pages.find((p) => p.id === account.pageId)
 }
 
-/** Publishes a text post on the chosen Page, as the Page. Resolves with a link to it. */
-export async function postToFacebookPage(account: FacebookAccount, text: string, fetchImpl: Fetch = fetch): Promise<string> {
+/** A picture to post, with its contents. */
+export interface FacebookPicture {
+  name: string
+  mime: string
+  data: Uint8Array
+}
+
+/**
+ * Publishes a post on the chosen Page, as the Page, with a picture if one is given.
+ * Resolves with a link to it.
+ */
+export async function postToFacebookPage(
+  account: FacebookAccount,
+  text: string,
+  fetchImpl: Fetch = fetch,
+  picture?: FacebookPicture
+): Promise<string> {
   const post = text.trim()
   if (!post) throw new Error("There's nothing to post.")
   if (post.length > FACEBOOK_POST_LIMIT) {
@@ -86,6 +102,16 @@ export async function postToFacebookPage(account: FacebookAccount, text: string,
   }
   const page = selectedPage(account)
   if (!page) throw new Error('The Page this would go to is no longer connected. Connect Facebook again in Settings.')
+  if (picture) {
+    // A photo post: the picture goes up as a form upload and the words become its caption.
+    const form = new FormData()
+    form.append('caption', post)
+    form.append('access_token', page.accessToken)
+    form.append('source', new Blob([picture.data as BlobPart], { type: picture.mime }), picture.name)
+    const body = await graphUpload(fetchImpl, `/${encodeURIComponent(page.id)}/photos`, form)
+    const id = typeof body.post_id === 'string' ? body.post_id : typeof body.id === 'string' ? body.id : ''
+    return /^[\w-]+$/.test(id) ? `https://www.facebook.com/${id}` : ''
+  }
   const body = await graphPost(fetchImpl, `/${encodeURIComponent(page.id)}/feed`, { message: post, access_token: page.accessToken })
   const id = typeof body.id === 'string' ? body.id : ''
   return /^[\w-]+$/.test(id) ? `https://www.facebook.com/${id}` : ''

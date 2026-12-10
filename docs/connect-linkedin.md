@@ -65,7 +65,13 @@ Ask Sol, the social media agent, for a LinkedIn post. When the draft lands in **
 
 Read the draft before you approve it. Once it's posted, editing or deleting it is done on LinkedIn itself.
 
-Posts are plain text of up to 3,000 characters. Pictures, links with preview cards and tagging people aren't supported yet.
+Posts are text of up to 3,000 characters, on their own or with one picture or one video.
+
+To add one, click **Attach a picture or video** on the post in Approvals before you approve it and pick a file from your computer. Pictures can be JPEG, PNG or GIF up to 10 MB. Videos need to be MP4 up to 200 MB, and LinkedIn asks for them to be between 3 seconds and 30 minutes long. You'll see the picture, or the video's name, on the post, with **Change** and **Remove** next to it. A video takes LinkedIn a little while to process, so approving one can take up to a minute.
+
+![A LinkedIn post in Approvals with a picture attached](post-media.png)
+
+Links with preview cards, several pictures on one post and tagging people aren't supported yet.
 
 ## Signing in again every 60 days
 

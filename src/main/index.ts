@@ -3,7 +3,9 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { AGENTS } from '@shared/agents'
+import { deliveryTarget } from '@shared/delivery'
 import { LEAD_STATUSES, leadsCsv } from '@shared/leads'
+import { mediaEndings, takesMedia, takesVideo } from '@shared/media'
 import type { ApprovalExtras, ConnectionId, LeadStatus, NewTaskInput, Settings, WebsiteDetails } from '@shared/types'
 import {
   canDeliver,
@@ -17,12 +19,16 @@ import {
   reconnectAccount
 } from './connections'
 import { runDemoTask } from './demo'
+import { deleteMedia, previewMedia, pruneMedia, readMedia, storeMedia } from './media'
 import { Orchestrator } from './orchestrator'
 import { runAgentTask } from './runner'
 import { clearApiKey, initApiKey, loadApiKey, loadState, saveApiKey, saveState } from './store'
 
 /** Set AGENT_OFFICE_DEMO=1 to run with canned output and no API key. For development only. */
 const DEMO = process.env.AGENT_OFFICE_DEMO === '1'
+
+/** Where copies of the pictures and videos attached to posts are kept. */
+const mediaDir = () => join(app.getPath('userData'), 'media')
 
 let win: BrowserWindow | null = null
 let orchestrator: Orchestrator
@@ -68,8 +74,19 @@ app.whenReady().then(async () => {
     onChange: (snap) => win?.webContents.send('office:snapshot', snap),
     connections: connectionStatuses,
     canDeliver,
-    deliver
+    // An attached picture or video is read from the app's own copy at the moment of sending.
+    deliver: async (approval, title, notes) =>
+      deliver(approval, title, notes, approval.media ? readMedia(mediaDir(), approval.id, approval.media) : undefined),
+    dropMedia: (id) => deleteMedia(mediaDir(), id)
   })
+  // Files left behind by tasks deleted or posts decided while the app was closed.
+  pruneMedia(
+    mediaDir(),
+    orchestrator
+      .snapshot()
+      .approvals.filter((a) => a.media && a.delivery?.state !== 'sent' && a.status !== 'rejected')
+      .map((a) => a.id)
+  )
 
   ipcMain.handle('office:get-snapshot', () => orchestrator.snapshot())
   ipcMain.handle('office:create-task', (_e, input: NewTaskInput) => {
@@ -82,6 +99,36 @@ app.whenReady().then(async () => {
     orchestrator.decideApproval(id, approve, extras)
   )
   ipcMain.handle('office:retry-delivery', (_e, id: string, extras?: ApprovalExtras) => orchestrator.retryDelivery(id, extras))
+  ipcMain.handle('office:attach-media', async (_e, id: string) => {
+    const approval = orchestrator.snapshot().approvals.find((a) => a.id === String(id))
+    if (!approval) return null
+    const target = deliveryTarget(approval)
+    if (!takesMedia(target)) return { ok: false, error: "A file can't be attached to this kind of post." }
+    const options = {
+      title: takesVideo(target) ? 'Choose a picture or video to post' : 'Choose a picture to post',
+      properties: ['openFile' as const],
+      filters: [{ name: takesVideo(target) ? 'Pictures and videos' : 'Pictures', extensions: mediaEndings(target) }]
+    }
+    const { canceled, filePaths } = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    if (canceled || !filePaths[0]) return null
+    try {
+      const media = storeMedia(mediaDir(), approval.id, filePaths[0], target)
+      if (!orchestrator.setApprovalMedia(approval.id, media)) {
+        deleteMedia(mediaDir(), approval.id)
+        return { ok: false, error: 'This has already gone out or been turned down.' }
+      }
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  ipcMain.handle('office:remove-media', (_e, id: string) => {
+    if (orchestrator.setApprovalMedia(String(id), null)) deleteMedia(mediaDir(), String(id))
+  })
+  ipcMain.handle('office:media-preview', (_e, id: string) => {
+    const approval = orchestrator.snapshot().approvals.find((a) => a.id === String(id))
+    return approval?.media ? previewMedia(mediaDir(), approval.id, approval.media) : null
+  })
   const signIn = async (work: () => Promise<void>) => {
     try {
       await work()

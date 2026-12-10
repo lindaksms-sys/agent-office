@@ -508,3 +508,76 @@ describe('sending approved items', () => {
     expect(o.snapshot().approvals[0].delivery?.detail).toMatch(/Check whether it went/)
   })
 })
+
+describe('a picture or video attached to a post', () => {
+  const media = { kind: 'image', mime: 'image/png', name: 'loaf.png', size: 1234 } as const
+  const email = { channel: 'Email', destination: 'jo@example.com', content: 'Subject: Hi\n\nHello', reason: 'Intro' }
+
+  async function waiting(opts: SetupOptions = {}) {
+    const made = setup({ requestApproval: true, ...opts })
+    const dropped: string[] = []
+    ;(made.o as unknown as { deps: OrchestratorDeps }).deps.dropMedia = (id) => void dropped.push(id)
+    const task = made.o.createTask({ title: 'Draft a post', brief: '', assignee: 'social', tags: [] })
+    made.release()
+    await flush()
+    return { ...made, dropped, task, id: made.o.snapshot().approvals[0].id }
+  }
+
+  it('is noted on the item while it waits, survives a save and can be taken off again', async () => {
+    const { o, id, saved, dropped } = await waiting()
+    expect(o.setApprovalMedia(id, { ...media, path: 'C:\\Users\\me\\loaf.png' } as never)).toBe(true)
+    // Only the name, kind and size are kept: never where the file came from.
+    expect(o.snapshot().approvals[0].media).toEqual(media)
+    expect((saved[saved.length - 1] as OfficeState).approvals[0].media).toEqual(media)
+    expect(o.setApprovalMedia(id, null)).toBe(true)
+    expect(o.snapshot().approvals[0]).not.toHaveProperty('media')
+    expect(o.setApprovalMedia('no-such-approval', media)).toBe(false)
+    expect(dropped).toEqual([])
+  })
+
+  it('goes to the account with the post, and the stored copy is dropped once it is out', async () => {
+    const seen: (Approval['media'] | undefined)[] = []
+    const { o, id, dropped } = await waiting({ approval: email, deliver: () => 'Sent from me@example.com' })
+    const deps = (o as unknown as { deps: OrchestratorDeps }).deps
+    const send = deps.deliver!
+    deps.deliver = async (a, title, notes) => {
+      seen.push(a.media)
+      return send(a, title, notes)
+    }
+    o.setApprovalMedia(id, media)
+    o.decideApproval(id, true)
+    await flush()
+    expect(seen).toEqual([media])
+    expect(o.snapshot().approvals[0].delivery?.state).toBe('sent')
+    expect(dropped).toEqual([id])
+    // Once it's out there's nothing left to change.
+    expect(o.setApprovalMedia(id, null)).toBe(false)
+    expect(o.snapshot().approvals[0].media).toEqual(media)
+  })
+
+  it('is kept for another try when sending fails', async () => {
+    const { o, id, dropped } = await waiting({ approval: email, deliver: () => new Error('No internet') })
+    o.setApprovalMedia(id, media)
+    o.decideApproval(id, true)
+    await flush()
+    expect(o.snapshot().approvals[0].delivery?.state).toBe('failed')
+    expect(dropped).toEqual([])
+    expect(o.setApprovalMedia(id, { ...media, name: 'better.png' })).toBe(true)
+    expect(o.snapshot().approvals[0].media?.name).toBe('better.png')
+  })
+
+  it('is dropped when the post is turned down or its task is deleted', async () => {
+    const turnedDown = await waiting()
+    turnedDown.o.setApprovalMedia(turnedDown.id, media)
+    turnedDown.o.decideApproval(turnedDown.id, false)
+    expect(turnedDown.o.snapshot().approvals[0]).not.toHaveProperty('media')
+    expect(turnedDown.dropped).toEqual([turnedDown.id])
+    expect(turnedDown.o.setApprovalMedia(turnedDown.id, media)).toBe(false)
+
+    const deleted = await waiting()
+    deleted.o.setApprovalMedia(deleted.id, media)
+    deleted.o.deleteTask(deleted.task.id)
+    expect(deleted.dropped).toEqual([deleted.id])
+    expect(deleted.o.snapshot().approvals).toEqual([])
+  })
+})

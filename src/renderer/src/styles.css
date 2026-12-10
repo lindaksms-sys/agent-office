@@ -189,3 +189,10 @@ button.link { background: none; border: 0; padding: 0; color: #7fb2ff; text-deco
 .blog-facts dd { margin: 0; overflow-wrap: anywhere; }
 .delivery .note { flex-basis: 100%; margin: 4px 0 0; }
 .approval .row { flex-wrap: wrap; }
+
+.media { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; width: 100%; }
+.media img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line, #2a2f3a); }
+.media-about { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.media-about strong { overflow-wrap: anywhere; }
+.media-actions { display: flex; gap: 8px; align-items: center; }
+.media .warn { flex-basis: 100%; }
