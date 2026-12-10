@@ -3,6 +3,7 @@ import { AGENTS } from '@shared/agents'
 import { Approvals } from './components/Approvals'
 import { AgentPanel } from './components/AgentPanel'
 import { Leads } from './components/Leads'
+import { Memory } from './components/Memory'
 import { ApiKeyForm, SettingsPanel } from './components/SettingsPanel'
 import { TaskBoard } from './components/TaskBoard'
 import { OfficeScene } from './scene/OfficeScene'
@@ -27,6 +28,7 @@ export default function App() {
   // Agents with nothing to do wait in the meeting room while something of theirs needs an OK.
   const waiting = snap?.agents.filter((a) => !a.taskId && pendingApprovalsFor(snap, a.id) > 0).length ?? 0
   const newLeads = snap?.leads.filter((l) => l.status === 'new').length ?? 0
+  const suggested = snap?.notes.filter((n) => n.status === 'suggested').length ?? 0
 
   return (
     <div className="app">
@@ -88,6 +90,9 @@ export default function App() {
           <button className={tab === 'approvals' ? 'active' : ''} onClick={() => setTab('approvals')}>
             Approvals {pending > 0 && <span className="badge">{pending}</span>}
           </button>
+          <button className={tab === 'memory' ? 'active' : ''} onClick={() => setTab('memory')}>
+            Memory {suggested > 0 && <span className="badge">{suggested}</span>}
+          </button>
           <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>
             Settings
           </button>
@@ -96,6 +101,7 @@ export default function App() {
           {tab === 'board' && <TaskBoard />}
           {tab === 'leads' && <Leads />}
           {tab === 'approvals' && <Approvals />}
+          {tab === 'memory' && <Memory />}
           {tab === 'settings' && <SettingsPanel />}
         </div>
       </section>

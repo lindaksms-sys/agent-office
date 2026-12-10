@@ -647,3 +647,99 @@ describe("a picture the agent designed", () => {
     expect(o.snapshot().approvals[0]).not.toHaveProperty('design')
   })
 })
+
+describe("the team's memory", () => {
+  const remember = (run: { mock: { calls: unknown[][] } }, text: string, about: 'everyone' | 'me' = 'everyone') =>
+    (run.mock.calls.at(-1)![4] as RunCallbacks).onRemember!(text, about)
+  const given = (run: { mock: { calls: unknown[][] } }) => (run.mock.calls.at(-1)![3] as { notes: { text: string }[] }).notes.map((n) => n.text)
+
+  it('keeps what the user types straight away, tidied, and saves it', () => {
+    const { o, saved } = setup()
+    expect(o.addNote('  My brand colours are\n dark green and cream. ', 'everyone')).toEqual({ outcome: 'kept' })
+    expect(o.snapshot().notes).toMatchObject([{ text: 'My brand colours are dark green and cream.', about: 'everyone', from: 'user', status: 'kept' }])
+    expect((saved[saved.length - 1] as OfficeState).notes).toHaveLength(1)
+  })
+
+  it('turns away an empty note, a secret, a made-up audience and a repeat', () => {
+    const { o } = setup()
+    expect(o.addNote('   ', 'everyone')).toHaveProperty('problem')
+    expect(o.addNote('The password is hunter2', 'everyone')).toHaveProperty('problem')
+    expect(o.addNote('Hello', 'nobody')).toHaveProperty('problem')
+    expect(o.addNote('Never use hashtags.', 'everyone')).toEqual({ outcome: 'kept' })
+    expect(o.addNote('never use hashtags', 'everyone')).toEqual({ outcome: 'known' })
+    expect(o.addNote('Never use hashtags.', 'social')).toEqual({ outcome: 'kept' })
+    expect(o.snapshot().notes).toHaveLength(2)
+  })
+
+  it('gives an agent the notes for everyone and its own when it starts a task', () => {
+    const { o, run } = setup()
+    o.addNote('We help clinics take bookings on WhatsApp.', 'everyone')
+    o.addNote('At most three hashtags.', 'social')
+    o.addNote('Sign emails off with Linda.', 'outreach')
+    o.createTask({ title: 'Draft a post', brief: '', assignee: 'social', tags: [] })
+    expect(given(run)).toEqual(['We help clinics take bookings on WhatsApp.', 'At most three hashtags.'])
+  })
+
+  it("holds an agent's note for the user's OK, and only then gives it to the team", async () => {
+    const { o, run, release } = setup()
+    const task = o.createTask({ title: 'Draft a post', brief: 'Never use hashtags.', assignee: 'social', tags: [] })
+    expect(remember(run, 'Never use hashtags on LinkedIn.')).toEqual({ outcome: 'suggested' })
+    expect(remember(run, 'never use hashtags on linkedin')).toEqual({ outcome: 'known' })
+    expect(remember(run, 'The password is hunter2')).toHaveProperty('problem')
+    const [note] = o.snapshot().notes
+    expect(note).toMatchObject({ about: 'everyone', from: 'social', status: 'suggested', taskId: task.id })
+    release()
+    await flush()
+
+    // Not OK'd yet, so the next task doesn't get it.
+    o.createTask({ title: 'Another post', brief: '', assignee: 'social', tags: [] })
+    expect(given(run)).toEqual([])
+    await flush()
+
+    o.keepNote(note.id)
+    expect(o.snapshot().notes[0].status).toBe('kept')
+    o.createTask({ title: 'Research', brief: '', assignee: 'research', tags: [] })
+    expect(given(run)).toEqual(['Never use hashtags on LinkedIn.'])
+  })
+
+  it('files a note marked as only for the agent under that agent', () => {
+    const { o, run } = setup()
+    o.createTask({ title: 'Draft a post', brief: '', assignee: 'social', tags: [] })
+    remember(run, 'Open LinkedIn posts with a question.', 'me')
+    expect(o.snapshot().notes[0]).toMatchObject({ about: 'social', from: 'social' })
+  })
+
+  it("keeps an agent's note straight away when the user has chosen that", () => {
+    const { o, run } = setup()
+    o.updateSettings({ memoryMode: 'keep' })
+    o.createTask({ title: 'Draft a post', brief: '', assignee: 'social', tags: [] })
+    expect(remember(run, 'Never use hashtags on LinkedIn.')).toEqual({ outcome: 'kept' })
+    expect(o.snapshot().notes[0].status).toBe('kept')
+    // Anything other than the two choices falls back to asking.
+    o.updateSettings({ memoryMode: 'whatever' as never })
+    expect(o.snapshot().settings.memoryMode).toBe('ask')
+  })
+
+  it('forgets a note, kept or waiting, and ignores ids it does not know', () => {
+    const { o } = setup()
+    o.addNote('One.', 'everyone')
+    o.addNote('Two.', 'everyone')
+    const [one] = o.snapshot().notes
+    o.forgetNote('no-such-note')
+    o.keepNote('no-such-note')
+    o.forgetNote(one.id)
+    expect(o.snapshot().notes.map((n) => n.text)).toEqual(['Two.'])
+  })
+
+  it('stops taking notes when the memory is full', () => {
+    const { o } = setup()
+    for (let i = 0; i < 100; i++) expect(o.addNote(`Fact number ${i}.`, 'everyone')).toEqual({ outcome: 'kept' })
+    expect(o.addNote('One too many.', 'everyone')).toEqual({ problem: expect.stringMatching(/full at 100 notes/) })
+  })
+
+  it('opens a file saved before memory existed, and brings saved notes back', () => {
+    expect(setup().o.snapshot().notes).toEqual([])
+    const kept = { id: 'n1', text: 'Kept from last time.', about: 'everyone', from: 'user', status: 'kept', createdAt: 1 } as const
+    expect(setup({ state: { notes: [kept] } }).o.snapshot().notes).toEqual([kept])
+  })
+})

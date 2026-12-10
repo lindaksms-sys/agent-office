@@ -201,6 +201,27 @@ export interface Settings {
   searchLimit: number
   /** The user's own rules for blog posts on their website. Agents are given them whenever they write. */
   blogRules: string
+  /**
+   * What happens when an agent wants to remember something: 'ask' holds the note for the user's OK,
+   * 'keep' saves it straight away. Missing in settings saved before memory existed, which means 'ask'.
+   */
+  memoryMode?: 'ask' | 'keep'
+}
+
+/** One thing the team remembers between tasks. See shared/memory.ts. */
+export interface TeamNote {
+  id: string
+  /** One plain sentence. */
+  text: string
+  /** Who works from it: the whole team, or one agent. */
+  about: 'everyone' | AgentId
+  /** Who wrote it down: the user, or the agent who heard it. */
+  from: 'user' | AgentId
+  /** 'suggested' notes came from an agent and aren't used until the user says to keep them. */
+  status: 'kept' | 'suggested'
+  /** The task the agent was on when it suggested the note. */
+  taskId?: string
+  createdAt: number
 }
 
 export const BLOG_RULES_LIMIT = 6000
@@ -213,6 +234,7 @@ export interface AppSnapshot {
   tasks: Task[]
   approvals: Approval[]
   leads: Lead[]
+  notes: TeamNote[]
   connections: ConnectionStatus[]
   settings: Settings
 }
@@ -233,6 +255,12 @@ export interface OfficeApi {
   retryTask(id: string): Promise<void>
   /** Send a follow-up on a finished task to the agent who did it. */
   followUpTask(id: string, text: string): Promise<void>
+  /** Adds something for the team to remember, typed by the user. `about` is 'everyone' or one agent's id. */
+  addNote(text: string, about: string): Promise<{ ok: boolean; error?: string }>
+  /** Says yes to a note an agent suggested, so the team starts working from it. */
+  keepNote(id: string): Promise<void>
+  /** Removes a note, kept or suggested. */
+  forgetNote(id: string): Promise<void>
   decideApproval(id: string, approve: boolean, extras?: ApprovalExtras): Promise<void>
   /** Try again to send an approved item that failed to go out, optionally with a different picture. */
   retryDelivery(id: string, extras?: ApprovalExtras): Promise<void>

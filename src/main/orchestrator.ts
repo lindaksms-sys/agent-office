@@ -3,6 +3,7 @@ import { matchAgentForTags } from '@shared/agents'
 import { blogNotes } from '@shared/blog'
 import { isPictureLink } from '@shared/delivery'
 import { sameLead } from '@shared/leads'
+import { cleanNote, NOTES_MAX, notesFor, sameNote } from '@shared/memory'
 import { canFollowUp, pendingFollowUp } from '@shared/tasks'
 import { BLOG_RULES_LIMIT } from '@shared/types'
 import type {
@@ -17,7 +18,8 @@ import type {
   LeadStatus,
   NewTaskInput,
   Settings,
-  Task
+  Task,
+  TeamNote
 } from '@shared/types'
 import type { RunCallbacks, RunResult } from './runner'
 
@@ -27,6 +29,8 @@ export interface OfficeState {
   approvals: Approval[]
   /** Missing in files saved before the leads list existed. */
   leads?: Lead[]
+  /** What the team remembers between tasks. Missing in files saved before memory existed. */
+  notes?: TeamNote[]
   settings: Omit<Settings, 'hasApiKey'>
 }
 
@@ -39,7 +43,7 @@ export interface OrchestratorDeps {
     apiKey: string,
     agent: AgentDefinition,
     task: Task,
-    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules'>,
+    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules'> & { notes?: TeamNote[] },
     cb: RunCallbacks,
     signal: AbortSignal
   ): Promise<RunResult>
@@ -72,6 +76,7 @@ export class Orchestrator {
   private tasks: Task[]
   private approvals: Approval[]
   private leads: Lead[]
+  private notes: TeamNote[]
   private settings: Omit<Settings, 'hasApiKey'>
   private runtime = new Map<string, AgentRuntimeState>()
   private running = new Map<string, AbortController>()
@@ -100,6 +105,7 @@ export class Orchestrator {
         : a
     )
     this.leads = state.leads ?? []
+    this.notes = state.notes ?? []
     this.settings = state.settings
     for (const a of deps.agents) {
       this.runtime.set(a.id, { id: a.id, activity: 'resting', taskId: null, status: this.idleStatus(a.id), liveOutput: '', log: [] })
@@ -122,13 +128,14 @@ export class Orchestrator {
       tasks: this.tasks.map((t) => ({ ...t })),
       approvals: this.approvals.map((a) => ({ ...a })),
       leads: this.leads.map((l) => ({ ...l })),
+      notes: this.notes.map((n) => ({ ...n })),
       connections: this.deps.connections?.() ?? [],
       settings: { ...this.settings, hasApiKey: !!this.deps.getApiKey() }
     }
   }
 
   private persist(): void {
-    this.deps.save({ tasks: this.tasks, approvals: this.approvals, leads: this.leads, settings: this.settings })
+    this.deps.save({ tasks: this.tasks, approvals: this.approvals, leads: this.leads, notes: this.notes, settings: this.settings })
   }
 
   /** Batches updates so streaming text doesn't flood the renderer. */
@@ -361,9 +368,47 @@ export class Orchestrator {
     this.emit(true)
   }
 
+  /**
+   * Adds something for the team to remember. From the user it's kept at once. From an agent it waits for
+   * the user's OK unless they've chosen to have agents' notes kept straight away.
+   * Says what became of it, or why it couldn't be kept.
+   */
+  addNote(raw: unknown, about: string, from: 'user' | string = 'user', taskId?: string): { outcome: 'kept' | 'suggested' | 'known' } | { problem: string } {
+    const text = cleanNote(raw)
+    if (typeof text !== 'string') return text
+    const audience = about === 'everyone' || this.deps.agents.some((a) => a.id === about) ? about : null
+    if (!audience) return { problem: 'A note is for everyone or for one of the agents.' }
+    if (this.notes.some((n) => sameNote(n, { text, about: audience }))) return { outcome: 'known' }
+    if (this.notes.length >= NOTES_MAX) {
+      return { problem: `The team's memory is full at ${NOTES_MAX} notes. Remove some that no longer apply first.` }
+    }
+    const status = from === 'user' || this.settings.memoryMode === 'keep' ? 'kept' : 'suggested'
+    const note: TeamNote = { id: randomUUID(), text, about: audience, from, status, createdAt: this.now(), ...(taskId ? { taskId } : {}) }
+    this.notes = [...this.notes, note]
+    this.persist()
+    this.emit(true)
+    return { outcome: status }
+  }
+
+  /** The user's yes to a note an agent suggested. */
+  keepNote(id: string): void {
+    if (!this.notes.some((n) => n.id === id && n.status === 'suggested')) return
+    this.notes = this.notes.map((n) => (n.id === id ? { ...n, status: 'kept' } : n))
+    this.persist()
+    this.emit(true)
+  }
+
+  forgetNote(id: string): void {
+    if (!this.notes.some((n) => n.id === id)) return
+    this.notes = this.notes.filter((n) => n.id !== id)
+    this.persist()
+    this.emit(true)
+  }
+
   updateSettings(patch: Partial<Omit<Settings, 'hasApiKey'>>): void {
     this.settings = { ...this.settings, ...patch }
     this.settings.blogRules = String(this.settings.blogRules ?? '').slice(0, BLOG_RULES_LIMIT)
+    this.settings.memoryMode = this.settings.memoryMode === 'keep' ? 'keep' : 'ask'
     this.persist()
     this.emit(true)
     this.schedule()
@@ -430,7 +475,9 @@ export class Orchestrator {
           model: this.settings.model,
           effort: this.settings.effort,
           searchLimit: this.settings.searchLimit,
-          blogRules: this.settings.blogRules
+          blogRules: this.settings.blogRules,
+          // The notes as they stand when the work starts. A note kept halfway through applies from the next task.
+          notes: notesFor(agent.id, this.notes)
         },
         {
           onStatus: (activity, status) => {
@@ -475,7 +522,15 @@ export class Orchestrator {
             this.emit(true)
             return { saved: true, total: this.leads.length }
           },
-          getLeads: () => this.leads.map((l) => ({ ...l }))
+          getLeads: () => this.leads.map((l) => ({ ...l })),
+          onRemember: (text, about) => {
+            const result = this.addNote(text, about === 'me' ? agent.id : 'everyone', agent.id, task.id)
+            if ('outcome' in result && result.outcome !== 'known') {
+              this.setAgent(agent.id, {}, result.outcome === 'kept' ? 'Made a note for next time' : 'Suggested a note for the team to remember')
+              this.emit(true)
+            }
+            return result
+          }
         },
         controller.signal
       )

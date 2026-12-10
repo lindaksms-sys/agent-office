@@ -1,12 +1,13 @@
 import { app, safeStorage } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { DEFAULT_SEARCH_LIMIT, type Approval, type Lead, type Settings, type Task } from '@shared/types'
+import { DEFAULT_SEARCH_LIMIT, type Approval, type Lead, type Settings, type Task, type TeamNote } from '@shared/types'
 
 export interface PersistedState {
   tasks: Task[]
   approvals: Approval[]
   leads: Lead[]
+  notes: TeamNote[]
   settings: Omit<Settings, 'hasApiKey'>
 }
 
@@ -15,7 +16,8 @@ export const DEFAULT_SETTINGS: PersistedState['settings'] = {
   effort: 'medium',
   autopilot: false,
   searchLimit: DEFAULT_SEARCH_LIMIT,
-  blogRules: ''
+  blogRules: '',
+  memoryMode: 'ask'
 }
 
 function dataDir(): string {
@@ -34,10 +36,11 @@ export function loadState(): PersistedState {
       tasks: raw.tasks ?? [],
       approvals: raw.approvals ?? [],
       leads: raw.leads ?? [],
+      notes: raw.notes ?? [],
       settings: { ...DEFAULT_SETTINGS, ...(raw.settings ?? {}) }
     }
   } catch {
-    return { tasks: [], approvals: [], leads: [], settings: { ...DEFAULT_SETTINGS } }
+    return { tasks: [], approvals: [], leads: [], notes: [], settings: { ...DEFAULT_SETTINGS } }
   }
 }
 

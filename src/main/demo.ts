@@ -99,6 +99,14 @@ export async function runDemoTask(
     cb.onText(word)
     await wait(90, signal)
   }
+  // A brief or follow-up that states a standing rule gets noted, as a real agent would.
+  const said = followUp?.ask ?? task.brief
+  const rule = said.split(/(?<=[.!?])\s+/).find((sentence) => /\b(always|never|from now on|remember)\b/i.test(sentence))
+  if (rule && cb.onRemember) {
+    cb.onStatus('thinking', 'Making a note for next time')
+    cb.onRemember(rule.trim(), 'everyone')
+    await wait(600, signal)
+  }
   let approvalsRequested = 0
   const demoApproval = DEMO_APPROVALS[agent.id]
   if (demoApproval && !followUp) {

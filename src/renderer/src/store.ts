@@ -6,7 +6,7 @@ export type CameraView = 'close' | 'overview' | 'board'
 interface UiState {
   snap: AppSnapshot | null
   selectedAgent: string | null
-  tab: 'board' | 'leads' | 'approvals' | 'settings'
+  tab: 'board' | 'leads' | 'approvals' | 'memory' | 'settings'
   /** Ask the 3D camera to fly somewhere. The number changes every time so repeat asks still count. */
   cameraRequest: { view: CameraView; n: number } | null
   setSnap(snap: AppSnapshot): void
@@ -40,4 +40,5 @@ export function pendingApprovalsFor(snap: AppSnapshot | null, agentId: string): 
 export const EMPTY_TASKS: AppSnapshot['tasks'] = []
 export const EMPTY_APPROVALS: AppSnapshot['approvals'] = []
 export const EMPTY_LEADS: AppSnapshot['leads'] = []
+export const EMPTY_NOTES: AppSnapshot['notes'] = []
 export const EMPTY_CONNECTIONS: AppSnapshot['connections'] = []
