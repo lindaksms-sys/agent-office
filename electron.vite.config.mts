@@ -5,7 +5,9 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
-    resolve: { alias: { '@shared': resolve('src/shared') } }
+    resolve: { alias: { '@shared': resolve('src/shared') } },
+    // Two ways in: the desktop app, and the same brain with no window for a computer that stays on.
+    build: { rollupOptions: { input: { index: resolve('src/main/index.ts'), server: resolve('src/server/index.ts') } } }
   },
   preload: {
     plugins: [externalizeDepsPlugin()],

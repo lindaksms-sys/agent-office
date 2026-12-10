@@ -1,7 +1,7 @@
-import { app, safeStorage } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CloudSetup } from './cloud'
+import { host } from './host'
 import { DEFAULT_CLOUD_CAP, DEFAULT_SEARCH_LIMIT, type Approval, type Lead, type Settings, type Task, type TeamNote } from '@shared/types'
 
 export interface PersistedState {
@@ -26,7 +26,7 @@ export const DEFAULT_SETTINGS: PersistedState['settings'] = {
 }
 
 function dataDir(): string {
-  const dir = app.getPath('userData')
+  const dir = host().dataDir()
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
   return dir
 }
@@ -58,9 +58,9 @@ export function saveState(state: PersistedState): void {
 }
 
 /**
- * The API key is encrypted with the operating system's keychain (Keychain on macOS,
- * DPAPI on Windows) and never leaves the main process. It's decrypted once at start-up
- * and kept in memory, so the rest of the app can ask for it without waiting.
+ * The API key is encrypted by whatever the office runs on (the system keychain in the desktop app,
+ * the owner's passphrase where there's no window) and never leaves this process. It's decrypted once
+ * at start-up and kept in memory, so the rest of the app can ask for it without waiting.
  */
 let cachedKey: string | null = null
 
@@ -69,20 +69,20 @@ export async function initApiKey(): Promise<void> {
   cachedKey = null
   try {
     if (!existsSync(keyFile())) return
-    const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(readFileSync(keyFile()))
-    cachedKey = result
+    const { text, stale } = await host().decrypt(readFileSync(keyFile()))
+    cachedKey = text
     // The system has a newer or stronger key, so store the API key again under that one.
-    if (shouldReEncrypt) writeFileSync(keyFile(), await safeStorage.encryptStringAsync(result))
+    if (stale) writeFileSync(keyFile(), await host().encrypt(text))
   } catch {
     // An unreadable key file is treated as no key: the app asks for it again.
   }
 }
 
 export async function saveApiKey(key: string): Promise<void> {
-  if (!(await safeStorage.isAsyncEncryptionAvailable())) {
+  if (!(await host().canEncrypt())) {
     throw new Error("Your system's secure storage isn't available, so the key can't be saved safely.")
   }
-  writeFileSync(keyFile(), await safeStorage.encryptStringAsync(key))
+  writeFileSync(keyFile(), await host().encrypt(key))
   cachedKey = key
 }
 

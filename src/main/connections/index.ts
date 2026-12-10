@@ -1,4 +1,3 @@
-import { app, safeStorage, shell } from 'electron'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { deliveryRoute, deliveryTarget, readyToDeliver } from '@shared/delivery'
@@ -11,6 +10,7 @@ import { NothingSharedError } from './meta'
 import { connectGmail, revokeGmail, sendGmail, type GmailAccount } from './gmail'
 import { connectInstagram, connectInstagramWithToken, postToInstagram, selectedProfile, type InstagramAccount } from './instagram'
 import { connectLinkedIn, LINKEDIN_EXPIRED, postToLinkedIn, type LinkedInAccount } from './linkedin'
+import { host } from '../host'
 import type { MediaFile } from '../media'
 import { connectWebsite, needsRenewal, publishBlogPost, renewWebsite, signOutWebsite, type WebsiteAccount } from './website'
 
@@ -23,7 +23,7 @@ interface Secrets {
   website?: WebsiteAccount
 }
 
-const file = () => join(app.getPath('userData'), 'connections.bin')
+const file = () => join(host().dataDir(), 'connections.bin')
 
 let secrets: Secrets = {}
 
@@ -32,8 +32,8 @@ export async function initConnections(): Promise<void> {
   secrets = {}
   try {
     if (!existsSync(file())) return
-    const { result } = await safeStorage.decryptStringAsync(readFileSync(file()))
-    secrets = JSON.parse(result) as Secrets
+    const { text } = await host().decrypt(readFileSync(file()))
+    secrets = JSON.parse(text) as Secrets
   } catch {
     // Unreadable (for example the file was copied from another computer). Start with nothing connected.
     secrets = {}
@@ -45,11 +45,11 @@ async function save(): Promise<void> {
     rmSync(file(), { force: true })
     return
   }
-  if (!(await safeStorage.isAsyncEncryptionAvailable())) {
+  if (!(await host().canEncrypt())) {
     throw new Error("This computer can't encrypt saved sign-ins, so the connection wasn't saved.")
   }
   const tmp = file() + '.tmp'
-  writeFileSync(tmp, await safeStorage.encryptStringAsync(JSON.stringify(secrets)))
+  writeFileSync(tmp, await host().encrypt(JSON.stringify(secrets)))
   renameSync(tmp, file())
 }
 
@@ -85,7 +85,7 @@ export function connectionStatuses(): ConnectionStatus[] {
   ]
 }
 
-const openInBrowser = (url: string) => shell.openExternal(url)
+const openInBrowser = (url: string) => host().openInBrowser(url)
 
 /** Set when a Meta sign-in came back with no Pages, so the next try for that account also asks for the business portfolio. */
 const needsBusiness = new Set<ConnectionId>()

@@ -2,33 +2,21 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
-import { AGENTS, getAgent } from '@shared/agents'
+import { getAgent } from '@shared/agents'
 import { deliveryTarget } from '@shared/delivery'
 import { LEAD_STATUSES, leadsCsv } from '@shared/leads'
 import { mediaEndings, takesMedia, takesVideo } from '@shared/media'
 import type { ApprovalExtras, ConnectionId, LeadStatus, NewTaskInput, Settings, WebsiteDetails } from '@shared/types'
-import {
-  canDeliver,
-  chooseAccount,
-  connectAccount,
-  connectWebsiteAccount,
-  connectionStatuses,
-  deliver,
-  disconnect,
-  initConnections,
-  reconnectAccount
-} from './connections'
-import { runDemoTask } from './demo'
-import { deleteMedia, isJpeg, isPng, previewMedia, pruneMedia, readMedia, storeDesign, storeMedia } from './media'
-import { Orchestrator } from './orchestrator'
-import { runTask } from './cloud'
-import { clearApiKey, initApiKey, loadApiKey, loadState, saveApiKey, saveState } from './store'
+import { chooseAccount, connectAccount, connectWebsiteAccount, disconnect, reconnectAccount } from './connections'
+import { setHost } from './host'
+import { electronHost } from './hosts/electron'
+import { deleteMedia, isJpeg, isPng, previewMedia, storeDesign, storeMedia } from './media'
+import { mediaDir, startOffice } from './office'
+import type { Orchestrator } from './orchestrator'
+import { clearApiKey, saveApiKey } from './store'
 
 /** Set AGENT_OFFICE_DEMO=1 to run with canned output and no API key. For development only. */
 const DEMO = process.env.AGENT_OFFICE_DEMO === '1'
-
-/** Where copies of the pictures and videos attached to posts are kept. */
-const mediaDir = () => join(app.getPath('userData'), 'media')
 
 let win: BrowserWindow | null = null
 let orchestrator: Orchestrator
@@ -63,30 +51,8 @@ function createWindow(): void {
 }
 
 app.whenReady().then(async () => {
-  if (!DEMO) await initApiKey()
-  await initConnections()
-  orchestrator = new Orchestrator({
-    agents: AGENTS,
-    load: loadState,
-    save: saveState,
-    getApiKey: () => (DEMO ? 'demo' : loadApiKey()),
-    run: DEMO ? runDemoTask : runTask,
-    onChange: (snap) => win?.webContents.send('office:snapshot', snap),
-    connections: connectionStatuses,
-    canDeliver,
-    // An attached picture or video is read from the app's own copy at the moment of sending.
-    deliver: async (approval, title, notes) =>
-      deliver(approval, title, notes, approval.media ? readMedia(mediaDir(), approval.id, approval.media) : undefined),
-    dropMedia: (id) => deleteMedia(mediaDir(), id)
-  })
-  // Files left behind by tasks deleted or posts decided while the app was closed.
-  pruneMedia(
-    mediaDir(),
-    orchestrator
-      .snapshot()
-      .approvals.filter((a) => a.media && a.delivery?.state !== 'sent' && a.status !== 'rejected')
-      .map((a) => a.id)
-  )
+  setHost(electronHost)
+  orchestrator = await startOffice({ demo: DEMO, onChange: (snap) => win?.webContents.send('office:snapshot', snap) })
 
   ipcMain.handle('office:get-snapshot', () => orchestrator.snapshot())
   ipcMain.handle('office:create-task', (_e, input: NewTaskInput) => {

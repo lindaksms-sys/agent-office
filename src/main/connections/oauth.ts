@@ -78,9 +78,10 @@ export async function requestAuthCode(req: AuthRequest): Promise<AuthCode> {
     ? `http://localhost:${req.redirect.port}${path}`
     : `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const code = new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(
+      timer = setTimeout(
         () => reject(new Error('Sign-in took too long. Try again when you\'re ready.')),
         req.timeoutMs ?? 5 * 60_000
       )
@@ -125,9 +126,12 @@ export async function requestAuthCode(req: AuthRequest): Promise<AuthCode> {
       ...(req.noPkce ? {} : { code_challenge: challenge, code_challenge_method: 'S256' })
     }
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
+    // If the sign-in page can't be opened nobody waits for the code, so its failure mustn't go unheard.
+    code.catch(() => {})
     await req.open(url.toString())
     return { code: await code, verifier, redirectUri }
   } finally {
+    clearTimeout(timer)
     for (const s of servers) {
       s.close()
       s.closeAllConnections?.()
