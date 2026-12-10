@@ -181,3 +181,11 @@ textarea { resize: vertical; }
 button.link { background: none; border: 0; padding: 0; color: #7fb2ff; text-decoration: underline; font: inherit; cursor: pointer; }
 .connection label.row { margin: 8px 0; }
 .picture { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; width: 100%; }
+
+.blog-rules { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.blog-rules textarea { width: 100%; resize: vertical; font: inherit; }
+.blog-rules button { align-self: flex-start; }
+.blog-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; margin: 8px 0 0; }
+.blog-facts dd { margin: 0; overflow-wrap: anywhere; }
+.delivery .note { flex-basis: 100%; margin: 4px 0 0; }
+.approval .row { flex-wrap: wrap; }

@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { matchAgentForTags } from '@shared/agents'
+import { blogNotes } from '@shared/blog'
 import { isPictureLink } from '@shared/delivery'
 import { sameLead } from '@shared/leads'
 import { canFollowUp, pendingFollowUp } from '@shared/tasks'
+import { BLOG_RULES_LIMIT } from '@shared/types'
 import type {
   ApprovalExtras,
   AgentDefinition,
@@ -36,7 +38,7 @@ export interface OrchestratorDeps {
     apiKey: string,
     agent: AgentDefinition,
     task: Task,
-    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit'>,
+    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules'>,
     cb: RunCallbacks,
     signal: AbortSignal
   ): Promise<RunResult>
@@ -47,7 +49,8 @@ export interface OrchestratorDeps {
   /** True when an approved item can be sent through a connected account instead of being copied. */
   canDeliver?(approval: Approval): boolean
   /** Sends an approved item. Resolves with a line saying where it went from, or throws with why it didn't go. */
-  deliver?(approval: Approval, taskTitle: string): Promise<{ detail: string; link?: string }>
+  /** `notes` is what the user wrote about the work: the brief and their follow-ups, never an agent's words. */
+  deliver?(approval: Approval, taskTitle: string, notes: string): Promise<{ detail: string; link?: string; note?: string }>
 }
 
 const LOG_LIMIT = 40
@@ -215,7 +218,8 @@ export class Orchestrator {
       ...pending,
       status: approve ? 'approved' : 'rejected',
       decidedAt: this.now(),
-      ...(approve ? pictureFrom(extras) : {})
+      ...(approve ? pictureFrom(extras) : {}),
+      ...(approve && extras?.draftOnly === true ? { draftOnly: true } : {})
     }
     this.approvals = this.approvals.map((a) => (a.id === id ? approval : a))
     this.setAgent(
@@ -244,8 +248,8 @@ export class Orchestrator {
     void this.send(id)
   }
 
-  private setDelivery(id: string, state: 'sending' | 'sent' | 'failed', detail: string, link?: string): void {
-    const delivery = { state, detail, at: this.now(), ...(link ? { link } : {}) }
+  private setDelivery(id: string, state: 'sending' | 'sent' | 'failed', detail: string, link?: string, note?: string): void {
+    const delivery = { state, detail, at: this.now(), ...(link ? { link } : {}), ...(note ? { note } : {}) }
     this.approvals = this.approvals.map((a) => (a.id === id ? { ...a, delivery } : a))
   }
 
@@ -263,8 +267,8 @@ export class Orchestrator {
     this.emit(true)
     try {
       const task = this.tasks.find((t) => t.id === approval.taskId)
-      const { detail, link } = await this.deps.deliver(approval, task?.title ?? '')
-      this.setDelivery(id, 'sent', detail, link)
+      const { detail, link, note } = await this.deps.deliver(approval, task?.title ?? '', blogNotes(task))
+      this.setDelivery(id, 'sent', detail, link, note)
       this.setAgent(approval.agentId, {}, `The ${what} to ${approval.destination} went out`)
       // Whoever was written to has now been contacted.
       const to = approval.destination.trim().toLowerCase()
@@ -295,6 +299,7 @@ export class Orchestrator {
 
   updateSettings(patch: Partial<Omit<Settings, 'hasApiKey'>>): void {
     this.settings = { ...this.settings, ...patch }
+    this.settings.blogRules = String(this.settings.blogRules ?? '').slice(0, BLOG_RULES_LIMIT)
     this.persist()
     this.emit(true)
     this.schedule()
@@ -357,7 +362,12 @@ export class Orchestrator {
         apiKey,
         agent,
         task,
-        { model: this.settings.model, effort: this.settings.effort, searchLimit: this.settings.searchLimit },
+        {
+          model: this.settings.model,
+          effort: this.settings.effort,
+          searchLimit: this.settings.searchLimit,
+          blogRules: this.settings.blogRules
+        },
         {
           onStatus: (activity, status) => {
             const cur = this.runtime.get(agent.id)

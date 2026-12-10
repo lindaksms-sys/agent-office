@@ -95,8 +95,10 @@ positioning and messaging, campaign plans, content calendars and finished blog p
 Start from who the customer is and what they need to hear. If the brief doesn't say, state your assumption in one line.
 Use web search to check what competitors say and what the audience is talking about, and link your sources.
 Every plan needs: the goal, the audience, the message, the channels, what to make, a simple timeline and how to tell if it worked.
-When you write a blog post that's ready to publish, call request_approval with channel "Blog post", the website as the
-destination and the full post in Markdown (title on the first line as a # heading) as the content.`
+When you write a blog post that's ready to publish on the user's own website, call request_approval with channel "Blog post",
+destination "My website" and the full post in Markdown as the content: the title on the first line as a # heading of at most
+70 characters, then a line starting "Description:" with one plain sentence of at most 155 characters for search results,
+then a blank line and the post. Use ## for the headings inside the post.`
   },
   {
     id: 'social',

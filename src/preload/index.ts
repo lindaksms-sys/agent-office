@@ -15,6 +15,7 @@ const api: OfficeApi = {
   decideApproval: (id, approve, extras) => ipcRenderer.invoke('office:decide-approval', id, approve, extras),
   retryDelivery: (id, extras) => ipcRenderer.invoke('office:retry-delivery', id, extras),
   connect: (id, clientId, clientSecret, token) => ipcRenderer.invoke('office:connect', id, clientId, clientSecret, token),
+  connectWebsite: (details) => ipcRenderer.invoke('office:connect-website', details),
   reconnect: (id) => ipcRenderer.invoke('office:reconnect', id),
   disconnect: (id) => ipcRenderer.invoke('office:disconnect', id),
   chooseAccount: (id, choice) => ipcRenderer.invoke('office:choose-account', id, choice),
