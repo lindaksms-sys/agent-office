@@ -99,6 +99,12 @@ app.whenReady().then(async () => {
     orchestrator.decideApproval(id, approve, extras)
   )
   ipcMain.handle('office:retry-delivery', (_e, id: string, extras?: ApprovalExtras) => orchestrator.retryDelivery(id, extras))
+  ipcMain.handle('office:add-note', (_e, text: string, about: string) => {
+    const result = orchestrator.addNote(text, String(about))
+    return 'problem' in result ? { ok: false, error: result.problem } : { ok: true }
+  })
+  ipcMain.handle('office:keep-note', (_e, id: string) => orchestrator.keepNote(String(id)))
+  ipcMain.handle('office:forget-note', (_e, id: string) => orchestrator.forgetNote(String(id)))
   ipcMain.handle('office:attach-media', async (_e, id: string) => {
     const approval = orchestrator.snapshot().approvals.find((a) => a.id === String(id))
     if (!approval) return null

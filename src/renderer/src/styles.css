@@ -199,3 +199,17 @@ button.link { background: none; border: 0; padding: 0; color: #7fb2ff; text-deco
 .media-about strong { overflow-wrap: anywhere; }
 .media-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .media .warn { flex-basis: 100%; }
+
+/* Team memory */
+.note-form { margin-bottom: 14px; }
+.note-form textarea { width: 100%; resize: vertical; }
+.note-form .row > select { flex: 1; min-width: 0; }
+.note { background: var(--panel-2); border-left: 4px solid; border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; }
+.note p { margin: 0 0 6px; overflow-wrap: anywhere; }
+.note.suggested { outline: 1px dashed var(--warn); }
+.note-facts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.note-facts .muted { flex: 1; min-width: 140px; }
+.note-facts button { padding: 2px 10px; }
+.memory .examples { text-align: left; margin: 10px auto 0; max-width: 320px; padding-left: 18px; }
+.memory-mode { display: flex; gap: 8px; align-items: center; margin-top: 16px; }
+.memory-mode select { width: auto; }

@@ -249,3 +249,73 @@ describe('a picture designed for a post', () => {
     expect(r.approvals).toEqual([post])
   })
 })
+
+describe("the team's memory", () => {
+  const notes = [
+    { id: 'n1', text: 'We help clinics take bookings on WhatsApp.', about: 'everyone', from: 'user', status: 'kept', createdAt: 1 },
+    { id: 'n2', text: 'At most three hashtags.', about: 'social', from: 'user', status: 'kept', createdAt: 2 },
+    { id: 'n3', text: 'Sign emails off with Linda.', about: 'outreach', from: 'user', status: 'kept', createdAt: 3 }
+  ] as const
+  const ask: Reply[] = [{ content: [{ type: 'text', text: 'What did you ship this week?' }], stop_reason: 'end_turn' }]
+
+  function runWith(outcomes: ({ outcome: 'kept' | 'suggested' | 'known' } | { problem: string })[], replies: Reply[]) {
+    const claude = fakeClaude(replies)
+    const seen = callbacks()
+    const remembered: { note: string; about: string }[] = []
+    seen.cb.onRemember = (note, about) => {
+      remembered.push({ note, about })
+      return outcomes[remembered.length - 1]
+    }
+    const result = runAgentTask('key', rae, task({ assignee: 'research', workedBy: 'research' }), { ...settings, notes: [...notes] }, seen.cb, undefined, () => claude.client)
+    return { result, ...claude, ...seen, remembered }
+  }
+
+  it('is given to the agent with how to add to it, and only the notes that are its own or for everyone', async () => {
+    const r = runWith([], ask)
+    await r.result
+    const { system, tools } = r.requests[0]
+    expect(tools.map((t) => t.name)).toContain('remember')
+    expect(system).toMatch(/call the remember tool/)
+    expect(system).toContain('<team_notes>\n- We help clinics take bookings on WhatsApp.\n</team_notes>')
+    expect(system).not.toContain('three hashtags')
+    expect(system).not.toContain('Linda')
+  })
+
+  it('is left out altogether when the app gives the agent no way to remember', async () => {
+    const r = run(rae, task({ assignee: 'research', workedBy: 'research' }), ask)
+    await r.result
+    expect(r.requests[0].tools.map((t) => t.name)).not.toContain('remember')
+    expect(r.requests[0].system).not.toMatch(/remember tool|team_notes/)
+  })
+
+  it('tells the agent what became of each note it tried to save', async () => {
+    const use = (id: string, note: string, applies_to: string): Reply => ({
+      content: [{ type: 'tool_use', id, name: 'remember', input: { note, applies_to } }],
+      stop_reason: 'tool_use'
+    })
+    const r = runWith(
+      [{ outcome: 'kept' }, { outcome: 'suggested' }, { outcome: 'known' }, { problem: 'The note is empty.' }],
+      [
+        use('u1', 'Never use hashtags.', 'everyone'),
+        use('u2', 'Open with a question.', 'me'),
+        use('u3', 'Never use hashtags.', 'everyone'),
+        use('u4', '', 'somebody'),
+        { content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn' }
+      ]
+    )
+    await r.result
+    expect(r.remembered).toEqual([
+      { note: 'Never use hashtags.', about: 'everyone' },
+      { note: 'Open with a question.', about: 'me' },
+      { note: 'Never use hashtags.', about: 'everyone' },
+      { note: '', about: 'everyone' }
+    ])
+    const told = (call: number) => JSON.stringify(r.requests[call].messages.at(-1))
+    expect(told(1)).toMatch(/Saved\. The team will work from it/)
+    expect(told(2)).toMatch(/will be asked whether to keep it/)
+    expect(told(3)).toMatch(/already has that note/)
+    expect(told(4)).toMatch(/"is_error":true/)
+    expect(told(4)).toMatch(/The note is empty/)
+    expect(r.statuses).toContain('Making a note for next time')
+  })
+})
