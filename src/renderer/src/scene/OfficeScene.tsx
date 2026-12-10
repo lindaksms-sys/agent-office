@@ -1,7 +1,7 @@
 import { Canvas } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { AGENTS } from '@shared/agents'
-import { useOffice } from '../store'
+import { pendingApprovalsFor, useOffice } from '../store'
 import { AgentFigure } from './AgentFigure'
 import { AgentTags } from './AgentTags'
 import { CameraRig, HOME } from './CameraRig'
@@ -54,6 +54,7 @@ export function OfficeScene() {
                 state={state}
                 index={i}
                 selected={selected === def.id}
+                waiting={pendingApprovalsFor(snap, def.id) > 0}
                 onSelect={() => select(def.id)}
               />
             )

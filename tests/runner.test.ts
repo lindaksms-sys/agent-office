@@ -1,0 +1,185 @@
+import { describe, expect, it, vi } from 'vitest'
+import { AGENTS } from '../src/shared/agents'
+import { READY_CHECK, READY_NOTE, runAgentTask, type ClaudeClient, type RunCallbacks } from '../src/main/runner'
+import type { Task } from '../src/shared/types'
+
+type Block =
+  | { type: 'text'; text: string }
+  | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
+
+interface Reply {
+  content: Block[]
+  stop_reason: 'end_turn' | 'tool_use'
+}
+
+/** A stand-in for Claude that gives the next canned reply each time it's called and keeps what it was sent. */
+function fakeClaude(replies: Reply[]) {
+  const requests: { messages: { role: string; content: unknown }[]; system: string }[] = []
+  const client = {
+    beta: {
+      messages: {
+        stream(params: { messages: { role: string; content: unknown }[]; system: string }) {
+          // Copy the conversation as it was at this call: the runner keeps adding to the same list.
+          requests.push({ system: params.system, messages: [...params.messages] })
+          const reply = replies[requests.length - 1]
+          if (!reply) throw new Error('Claude was called more often than the test expected')
+          const handlers: Record<string, ((arg: never) => void)[]> = {}
+          return {
+            on(event: string, handler: (arg: never) => void) {
+              ;(handlers[event] ??= []).push(handler)
+              return this
+            },
+            async finalMessage() {
+              for (const block of reply.content) {
+                for (const h of handlers.streamEvent ?? []) h({ type: 'content_block_start', content_block: block } as never)
+                if (block.type === 'text') for (const h of handlers.text ?? []) h(block.text as never)
+              }
+              return reply
+            }
+          }
+        }
+      }
+    }
+  } as unknown as ClaudeClient
+  return { client, requests }
+}
+
+function callbacks() {
+  const shown: string[] = []
+  const statuses: string[] = []
+  const approvals: { channel: string; destination: string; content: string; reason: string }[] = []
+  const cb: RunCallbacks = {
+    onStatus: (_activity, status) => void statuses.push(status),
+    onText: (delta) => void shown.push(delta),
+    onApprovalRequest: (req) => {
+      approvals.push(req)
+      return `approval-${approvals.length}`
+    },
+    onSaveLead: vi.fn(),
+    getLeads: () => []
+  }
+  return { cb, shown, statuses, approvals }
+}
+
+function task(over: Partial<Task> = {}): Task {
+  return {
+    id: 't1',
+    title: 'LinkedIn post about this week',
+    brief: 'Write a short LinkedIn post about what I shipped this week.',
+    assignee: 'social',
+    workedBy: 'social',
+    tags: [],
+    status: 'in-progress',
+    output: '',
+    followUps: [],
+    createdAt: 0,
+    updatedAt: 0,
+    ...over
+  }
+}
+
+const sol = AGENTS.find((a) => a.id === 'social')!
+const rae = AGENTS.find((a) => a.id === 'research')!
+const settings = { model: 'claude-opus-5-5', effort: 'medium', searchLimit: 5 } as const
+
+const POST = 'This week I shipped the booking page. Here is what I learned.'
+const post = {
+  channel: 'LinkedIn post',
+  destination: 'My LinkedIn profile',
+  content: POST,
+  reason: 'The post you asked for.'
+}
+
+function run(agent: typeof sol, t: Task, replies: Reply[]) {
+  const claude = fakeClaude(replies)
+  const seen = callbacks()
+  const result = runAgentTask('key', agent, t, settings, seen.cb, undefined, () => claude.client)
+  return { result, ...claude, ...seen }
+}
+
+describe('getting finished pieces into Approvals', () => {
+  it('asks a posting agent once when it wrote the post into its answer and stopped', async () => {
+    const r = run(sol, task(), [
+      { content: [{ type: 'text', text: `Here's your post:\n\n${POST}` }], stop_reason: 'end_turn' },
+      { content: [{ type: 'tool_use', id: 'u1', name: 'request_approval', input: post }], stop_reason: 'tool_use' },
+      { content: [{ type: 'text', text: 'Done, it is waiting for approval.' }], stop_reason: 'end_turn' }
+    ])
+    const result = await r.result
+    expect(r.approvals).toEqual([post])
+    expect(result.approvalsRequested).toBe(1)
+    // The check is the last thing Claude was sent on the second call.
+    expect(r.requests).toHaveLength(3)
+    expect(r.requests[1].messages.at(-1)).toEqual({ role: 'user', content: READY_CHECK })
+    // The user sees the answer and a line saying where the post is now, and nothing of the back and forth.
+    expect(result.output).toBe(`Here's your post:\n\n${POST}\n\n${READY_NOTE}`)
+    expect(r.shown.join('')).toBe(`Here's your post:\n\n${POST}\n\n${READY_NOTE}`)
+    expect(r.statuses).toContain('Checking nothing was left out of your Approvals')
+  })
+
+  it('does the same after a follow-up', async () => {
+    const asked = task({
+      output: 'I need to know what you shipped. What was it?',
+      followUps: [{ ask: 'The booking page. Write it up.', reply: '', askedAt: 1 }]
+    })
+    const r = run(sol, asked, [
+      { content: [{ type: 'text', text: POST }], stop_reason: 'end_turn' },
+      { content: [{ type: 'tool_use', id: 'u1', name: 'request_approval', input: post }], stop_reason: 'tool_use' },
+      { content: [{ type: 'text', text: 'Queued.' }], stop_reason: 'end_turn' }
+    ])
+    const result = await r.result
+    expect(r.requests[0].messages.at(-1)).toEqual({
+      role: 'user',
+      content: 'Follow-up from the user:\n\nThe booking page. Write it up.'
+    })
+    expect(r.approvals).toEqual([post])
+    expect(result.output).toBe(`${POST}\n\n${READY_NOTE}`)
+  })
+
+  it('leaves the answer alone when nothing is ready yet', async () => {
+    const r = run(sol, task(), [
+      { content: [{ type: 'text', text: 'What did you ship this week?' }], stop_reason: 'end_turn' },
+      { content: [{ type: 'text', text: 'NOTHING' }], stop_reason: 'end_turn' }
+    ])
+    const result = await r.result
+    expect(r.requests).toHaveLength(2)
+    expect(r.approvals).toEqual([])
+    expect(result).toEqual({ output: 'What did you ship this week?', approvalsRequested: 0 })
+    expect(r.shown.join('')).toBe('What did you ship this week?')
+  })
+
+  it("doesn't ask when the agent already put its post up for approval", async () => {
+    const r = run(sol, task(), [
+      {
+        content: [
+          { type: 'text', text: 'Here it is.' },
+          { type: 'tool_use', id: 'u1', name: 'request_approval', input: post }
+        ],
+        stop_reason: 'tool_use'
+      },
+      { content: [{ type: 'text', text: "It's waiting for your OK." }], stop_reason: 'end_turn' }
+    ])
+    const result = await r.result
+    expect(r.requests).toHaveLength(2)
+    expect(r.approvals).toEqual([post])
+    expect(result.output).toBe("Here it is.\n\nIt's waiting for your OK.")
+  })
+
+  it("doesn't ask agents whose work mostly stays in the office", async () => {
+    const r = run(rae, task({ assignee: 'research', workedBy: 'research' }), [
+      { content: [{ type: 'text', text: 'Here is what I found.' }], stop_reason: 'end_turn' }
+    ])
+    await r.result
+    expect(r.requests).toHaveLength(1)
+  })
+
+  it('only asks the agents who write posts and emails', () => {
+    expect(AGENTS.filter((a) => a.sendsOut).map((a) => a.id)).toEqual(['social', 'outreach'])
+  })
+
+  it('tells every agent to put a finished piece up for approval straight away, follow-ups included', () => {
+    for (const a of AGENTS) {
+      expect(a.systemPrompt).toContain('call request_approval in that same answer')
+      expect(a.systemPrompt).toContain('A follow-up from the user carries on the same piece of work')
+    }
+  })
+})

@@ -104,6 +104,21 @@ describe('Orchestrator', () => {
     expect(o.snapshot().approvals[0].status).toBe('approved')
   })
 
+  it('has an agent wait in the meeting room until its approvals are decided, also after a restart', async () => {
+    const { o, release, saved } = setup({ requestApproval: true })
+    const status = (from = o) => from.snapshot().agents.find((a) => a.id === 'social')?.status
+    expect(status()).toBe('Having a coffee')
+    o.createTask({ title: 'Draft a post', brief: '', assignee: 'social', tags: [] })
+    release()
+    await flush()
+    expect(status()).toBe('Waiting for your OK')
+    // Closing and opening the app doesn't send them back for a coffee.
+    const reopened = setup({ state: saved[saved.length - 1] as OfficeState }).o
+    expect(status(reopened)).toBe('Waiting for your OK')
+    o.decideApproval(o.snapshot().approvals[0].id, false)
+    expect(status()).toBe('Having a coffee')
+  })
+
   it('marks a task failed when the run throws', async () => {
     const { o, release } = setup({ fail: true })
     o.createTask({ title: 'x', brief: '', assignee: 'research', tags: [] })

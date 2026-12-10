@@ -99,8 +99,14 @@ export class Orchestrator {
     this.leads = state.leads ?? []
     this.settings = state.settings
     for (const a of deps.agents) {
-      this.runtime.set(a.id, { id: a.id, activity: 'resting', taskId: null, status: 'Having a coffee', liveOutput: '', log: [] })
+      this.runtime.set(a.id, { id: a.id, activity: 'resting', taskId: null, status: this.idleStatus(a.id), liveOutput: '', log: [] })
     }
+  }
+
+  /** What an agent with no task is up to: in the meeting room while anything of theirs needs the user's OK, otherwise resting. */
+  private idleStatus(agentId: string): string {
+    const waiting = this.approvals.some((a) => a.agentId === agentId && a.status === 'pending')
+    return waiting ? 'Waiting for your OK' : 'Having a coffee'
   }
 
   private now(): number {
@@ -224,7 +230,7 @@ export class Orchestrator {
     this.approvals = this.approvals.map((a) => (a.id === id ? approval : a))
     this.setAgent(
       approval.agentId,
-      {},
+      this.isFree(approval.agentId) ? { status: this.idleStatus(approval.agentId) } : {},
       approve ? `You approved the ${approval.channel.toLowerCase()}` : `You turned down the ${approval.channel.toLowerCase()}`
     )
     // A task is done once every approval it raised has been decided.
@@ -428,7 +434,7 @@ export class Orchestrator {
       }
       this.setAgent(
         agent.id,
-        { activity: 'resting', taskId: null, status: pending ? 'Waiting for your OK' : 'Having a coffee' },
+        { activity: 'resting', taskId: null, status: this.idleStatus(agent.id) },
         pending
           ? `Finished "${task.title}" and is waiting for your OK`
           : followUp

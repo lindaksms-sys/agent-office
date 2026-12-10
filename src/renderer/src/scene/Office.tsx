@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import * as THREE from 'three'
+import { useOffice } from '../store'
 import { Desk } from './Desk'
 import { Doors } from './Doors'
 import { MeetingBoard } from './MeetingBoard'
@@ -9,8 +10,9 @@ import {
   DESKS,
   GLASS_WALLS,
   LOUNGE,
-  MEETING_BOARD,
   MEETING_ROOM,
+  MEETING_TABLE,
+  RECEPTION,
   ROOM,
   cubicleWalls,
   type Point,
@@ -311,8 +313,9 @@ function BreakRoom() {
 }
 
 function MeetingRoom() {
+  const setTab = useOffice((s) => s.setTab)
   const cx = (MEETING_ROOM.left + MEETING_ROOM.right) / 2
-  const cz = MEETING_BOARD.z
+  const [tx, tz] = MEETING_TABLE.centre
   const w = MEETING_ROOM.right - MEETING_ROOM.left
   const d = MEETING_ROOM.front - MEETING_ROOM.back
   return (
@@ -321,21 +324,40 @@ function MeetingRoom() {
         <planeGeometry args={[w, d]} />
         <meshStandardMaterial color={C.carpetMeeting} roughness={1} />
       </mesh>
-      {/* table */}
-      <mesh position={[cx, 0.74, cz]} castShadow receiveShadow>
-        <boxGeometry args={[4.8, 0.07, 1.5]} />
+      {/* table: agents wait here for the user's OK, so clicking it opens the approvals list */}
+      <mesh
+        position={[tx, 0.74, tz]}
+        castShadow
+        receiveShadow
+        onClick={(e) => {
+          e.stopPropagation()
+          setTab('approvals')
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation()
+          document.body.style.cursor = 'pointer'
+        }}
+        onPointerOut={() => {
+          document.body.style.cursor = ''
+        }}
+      >
+        <boxGeometry args={[MEETING_TABLE.length, 0.07, MEETING_TABLE.width]} />
         <meshStandardMaterial color={C.woodDark} roughness={0.4} />
       </mesh>
-      {[-1.6, 1.6].map((x) => (
-        <mesh key={x} position={[cx + x, 0.36, cz]} castShadow>
+      {[-1.9, 1.9].map((x) => (
+        <mesh key={x} position={[tx + x, 0.36, tz]} castShadow>
           <boxGeometry args={[0.12, 0.72, 1.0]} />
           <meshStandardMaterial color={C.frame} />
         </mesh>
       ))}
       {/* chairs */}
-      {[-1.6, 0, 1.6].flatMap((x) =>
+      {MEETING_TABLE.chairs.flatMap((x) =>
         [-1, 1].map((side) => (
-          <group key={`${x}-${side}`} position={[cx + x, 0, cz + side * 1.2]} rotation={[0, side > 0 ? 0 : Math.PI, 0]}>
+          <group
+            key={`${x}-${side}`}
+            position={[tx + x, 0, tz + side * MEETING_TABLE.chairRow]}
+            rotation={[0, side > 0 ? 0 : Math.PI, 0]}
+          >
             <mesh position={[0, 0.46, 0]} castShadow>
               <boxGeometry args={[0.5, 0.07, 0.5]} />
               <meshStandardMaterial color={C.white} />
@@ -352,38 +374,43 @@ function MeetingRoom() {
         ))
       )}
       <MeetingBoard />
-      <Plant at={[MEETING_ROOM.left + 0.8, MEETING_ROOM.back + 0.8]} scale={0.9} />
+      <Plant at={[MEETING_ROOM.left + 0.55, MEETING_ROOM.back + 0.55]} scale={0.9} />
       <WallSign text="Meeting room" position={[11, 2.1, MEETING_ROOM.back + 0.1]} plaque />
     </group>
   )
 }
 
 function Reception() {
+  // The group sits where the desk used to be; the desk itself is a little further forward
+  // so there's room to walk behind it to the meeting room door.
+  const ORIGIN: [number, number] = [3.8, 6.8]
+  const deskZ = RECEPTION.desk.centre[1] - ORIGIN[1]
+  const wallZ = RECEPTION.wall.from[1] - ORIGIN[1]
   return (
-    <group position={[3.8, 0, 6.8]}>
+    <group position={[ORIGIN[0], 0, ORIGIN[1]]}>
       {/* desk */}
-      <mesh position={[0, 0.52, 0]} castShadow receiveShadow>
+      <mesh position={[0, 0.52, deskZ]} castShadow receiveShadow>
         <boxGeometry args={[2.4, 1.04, 0.7]} />
         <meshStandardMaterial color={C.white} roughness={0.4} />
       </mesh>
-      <mesh position={[0, 0.5, 0.36]}>
+      <mesh position={[0, 0.5, deskZ + 0.36]}>
         <boxGeometry args={[2.4, 0.12, 0.02]} />
         <meshStandardMaterial color={C.accent} emissive={C.accent} emissiveIntensity={0.6} />
       </mesh>
-      <mesh position={[0, 1.07, 0]}>
-        <boxGeometry args={[2.5, 0.05, 0.8]} />
+      <mesh position={[0, 1.07, deskZ]}>
+        <boxGeometry args={[RECEPTION.desk.width, 0.05, RECEPTION.desk.depth]} />
         <meshStandardMaterial color={C.woodDark} roughness={0.4} />
       </mesh>
       {/* logo wall behind the desk */}
-      <mesh position={[0, 1.2, -1.5]} castShadow receiveShadow>
+      <mesh position={[0, 1.2, wallZ]} castShadow receiveShadow>
         <boxGeometry args={[3, 2.4, 0.14]} />
         <meshStandardMaterial color={C.cabinet} roughness={0.8} />
       </mesh>
-      <mesh position={[0, 0.98, -1.42]}>
+      <mesh position={[0, 0.98, wallZ + 0.08]}>
         <boxGeometry args={[2.2, 0.05, 0.02]} />
         <meshStandardMaterial color={C.accent} emissive={C.accent} emissiveIntensity={0.8} />
       </mesh>
-      <WallSign text="Agent Office" position={[0, 1.4, -1.42]} height={0.5} />
+      <WallSign text="Agent Office" position={[0, 1.4, wallZ + 0.08]} height={0.5} />
     </group>
   )
 }
