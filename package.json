@@ -1,6 +1,6 @@
 {
   "name": "agent-office",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "An open-source 3D office where AI agents powered by Claude do real work",
   "license": "MIT",
   "author": "Agent Office contributors",
