@@ -91,6 +91,8 @@ export interface OrchestratorDeps {
 }
 
 const LOG_LIMIT = 40
+/** Why running work was cut short when the user pressed Stop, as opposed to the app closing or the task being deleted. */
+const STOPPED = 'stopped'
 
 /** The picture the user attached when approving, if it's a usable web address. Anything else is dropped. */
 function pictureFrom(extras: ApprovalExtras | undefined): { imageUrl?: string } {
@@ -244,6 +246,14 @@ export class Orchestrator {
     this.approvals = this.approvals.filter((a) => a.taskId !== id || a.status !== 'pending')
     this.persist()
     this.emit(true)
+  }
+
+  /**
+   * Stops work that's under way and leaves the task on the board, with what was written so far. Work on
+   * Anthropic's cloud is told to stop there too.
+   */
+  stopTask(id: string): void {
+    this.running.get(id)?.abort(STOPPED)
   }
 
   retryTask(id: string): void {
@@ -805,6 +815,19 @@ export class Orchestrator {
     } catch (err) {
       // The app is closing and the work is carrying on without it. Leave everything as it is for next time.
       if (err instanceof Detached || controller.signal.reason === DETACH) return
+      if (controller.signal.reason === STOPPED) {
+        if (this.tasks.some((t) => t.id === task.id)) {
+          // Keep what was written before the stop. A follow-up's earlier work is already on the task.
+          const written = this.runtime.get(agent.id)?.liveOutput.trim() ?? ''
+          this.updateTask(task.id, {
+            status: 'failed',
+            error: 'You stopped this. Try again starts it from the beginning.',
+            ...(!followUp && written ? { output: written } : {})
+          })
+        }
+        this.setAgent(agent.id, { activity: 'resting', taskId: null, status: this.idleStatus(agent.id) }, `Stopped "${task.title}" when you asked`)
+        return
+      }
       const message = err instanceof Error ? err.message : String(err)
       if (this.tasks.some((t) => t.id === task.id)) {
         this.updateTask(task.id, { status: 'failed', error: message })

@@ -91,6 +91,11 @@ function TaskCard({ task }: { task: Task }) {
                 {task.followUps.some((f) => f.reply) ? 'Copy latest reply' : 'Copy output'}
               </button>
             )}
+            {task.status === 'in-progress' && (
+              <button onClick={() => window.office.stopTask(task.id)} title="Stops the work and keeps what's been written so far">
+                Stop
+              </button>
+            )}
             {task.status === 'failed' && <button onClick={() => window.office.retryTask(task.id)}>Try again</button>}
             <button className="ghost danger" onClick={() => window.office.deleteTask(task.id)}>
               Delete

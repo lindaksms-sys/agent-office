@@ -10,6 +10,7 @@ const api: OfficeApi = {
   },
   createTask: (input) => ipcRenderer.invoke('office:create-task', input),
   deleteTask: (id) => ipcRenderer.invoke('office:delete-task', id),
+  stopTask: (id) => ipcRenderer.invoke('office:stop-task', id),
   retryTask: (id) => ipcRenderer.invoke('office:retry-task', id),
   followUpTask: (id, text) => ipcRenderer.invoke('office:follow-up-task', id, text),
   addNote: (text, about) => ipcRenderer.invoke('office:add-note', text, about),
