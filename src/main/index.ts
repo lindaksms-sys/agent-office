@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
-import { copyFileSync, existsSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { getAgent } from '@shared/agents'
@@ -13,11 +14,19 @@ import { electronHost } from './hosts/electron'
 import { deleteMedia, isJpeg, isPng, previewMedia, storeDesign, storeMedia } from './media'
 import { mediaDir, routineKeeper, startOffice } from './office'
 import type { Orchestrator } from './orchestrator'
+import { startUpCheck } from './smoke'
 import { clearApiKey, loadTrouble, officeFile, officeFolder, saveApiKey } from './store'
 import { UpdateWatch } from './updates'
 
+/**
+ * Set AGENT_OFFICE_SMOKE to a file path to check that a built app starts: it opens on made-up work in a
+ * throwaway folder, writes what it saw to that file and quits. Used by the build, never in normal use.
+ */
+const SMOKE = process.env.AGENT_OFFICE_SMOKE || ''
+if (SMOKE) app.setPath('userData', mkdtempSync(join(tmpdir(), 'agent-office-check-')))
+
 /** Set AGENT_OFFICE_DEMO=1 to run with canned output and no API key. For development only. */
-const DEMO = process.env.AGENT_OFFICE_DEMO === '1'
+const DEMO = process.env.AGENT_OFFICE_DEMO === '1' || !!SMOKE
 
 let win: BrowserWindow | null = null
 let orchestrator: Orchestrator
@@ -288,6 +297,7 @@ app.whenReady().then(async () => {
   })
 
   createWindow()
+  if (SMOKE && win) startUpCheck(win, SMOKE)
   orchestrator.schedule()
 
   // The saved office couldn't be read. Say what happened and where the damaged file is, once.

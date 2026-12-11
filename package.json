@@ -44,6 +44,7 @@
   "build": {
     "appId": "com.agentoffice.app",
     "productName": "Agent Office",
+    "artifactName": "Agent-Office-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -58,22 +59,12 @@
     },
     "mac": {
       "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        }
+        "dmg",
+        "zip"
       ],
-      "category": "public.app-category.productivity"
+      "category": "public.app-category.productivity",
+      "identity": "-",
+      "hardenedRuntime": false
     },
     "win": {
       "target": [
@@ -87,7 +78,10 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Agent-Office-Setup-${version}.${ext}",
+      "shortcutName": "Agent Office",
+      "uninstallDisplayName": "Agent Office"
     }
   }
 }

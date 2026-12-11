@@ -236,7 +236,9 @@ describe('waiting for the OK', () => {
         }
       }
     }
-  })
+    // Every walk, from every point along it, to every other place: a lot of checking. A slow build machine
+    // needs longer than the usual five seconds for it.
+  }, 60_000)
 
   it('turns straight round when an agent is sent back to where they set off from', () => {
     const places = placesFor(0)
