@@ -72,6 +72,9 @@ export function AgentPanel() {
           <div className="current-task">
             <div className="label">Working on</div>
             <div className="title">{task.title}</div>
+            <button className="ghost" onClick={() => window.office.stopTask(task.id)} title="Stops the work and keeps what's been written so far">
+              Stop
+            </button>
           </div>
         )}
       </section>

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { AGENTS } from '@shared/agents'
 import { Approvals } from './components/Approvals'
 import { AgentPanel } from './components/AgentPanel'
@@ -7,8 +7,21 @@ import { Memory } from './components/Memory'
 import { Routines } from './components/Routines'
 import { ApiKeyForm, SettingsPanel } from './components/SettingsPanel'
 import { TaskBoard } from './components/TaskBoard'
+import { canDraw3D, Safely } from './components/Safely'
 import { OfficeScene } from './scene/OfficeScene'
 import { pendingApprovalsFor, useOffice } from './store'
+
+/** Checked once: a computer either can draw the office or it can't. */
+const DRAWS_3D = canDraw3D()
+
+function SceneTrouble({ children }: { children: ReactNode }) {
+  return (
+    <div className="scene-trouble">
+      <h2>The office can't be shown</h2>
+      <p>{children}</p>
+    </div>
+  )
+}
 
 export default function App() {
   const snap = useOffice((s) => s.snap)
@@ -34,7 +47,20 @@ export default function App() {
   return (
     <div className="app">
       <main className="stage">
-        <OfficeScene />
+        {DRAWS_3D ? (
+          <Safely
+            fallback={() => (
+              <SceneTrouble>Something went wrong drawing the office. Your team is still working: use the tabs on the right.</SceneTrouble>
+            )}
+          >
+            <OfficeScene />
+          </Safely>
+        ) : (
+          <SceneTrouble>
+            This computer can't draw the 3D office, most likely because its graphics driver is out of date or switched
+            off. Your team still works: use the tabs on the right.
+          </SceneTrouble>
+        )}
         <div className="hud">
           <div className="roster">
             {AGENTS.map((a) => {
@@ -102,12 +128,23 @@ export default function App() {
           </button>
         </nav>
         <div className="tab-body">
-          {tab === 'board' && <TaskBoard />}
-          {tab === 'leads' && <Leads />}
-          {tab === 'approvals' && <Approvals />}
-          {tab === 'memory' && <Memory />}
-          {tab === 'routines' && <Routines />}
-          {tab === 'settings' && <SettingsPanel />}
+          {/* Keyed by tab, so trouble on one tab doesn't follow you to the next. */}
+          <Safely
+            key={tab}
+            fallback={(retry) => (
+              <div className="trouble">
+                <p>Something went wrong showing this. Nothing has been lost: your team and everything saved carry on.</p>
+                <button onClick={retry}>Show it again</button>
+              </div>
+            )}
+          >
+            {tab === 'board' && <TaskBoard />}
+            {tab === 'leads' && <Leads />}
+            {tab === 'approvals' && <Approvals />}
+            {tab === 'memory' && <Memory />}
+            {tab === 'routines' && <Routines />}
+            {tab === 'settings' && <SettingsPanel />}
+          </Safely>
         </div>
       </section>
     </div>

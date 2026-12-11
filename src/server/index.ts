@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { setHost } from '../main/host'
 import { nodeHost } from '../main/hosts/node'
 import { startOffice } from '../main/office'
+import { loadTrouble } from '../main/store'
 
 /**
  * Runs the office's brain with no window, for a computer that stays switched on. Groundwork only: it
@@ -31,6 +32,8 @@ async function main(): Promise<void> {
       if (line !== last) console.log(`[office] ${(last = line)}`)
     }
   })
+  const trouble = loadTrouble()
+  if (trouble) console.warn(`[office] ${trouble}`)
   const snap = orchestrator.snapshot()
   console.log(`[office] Running without a window${demo ? ' in demo mode' : ''}. ${count(snap.tasks.length)} on the board.`)
   if (!demo && !snap.settings.hasApiKey) console.log('[office] No API key yet, so tasks will wait.')

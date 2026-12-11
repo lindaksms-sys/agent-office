@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CloudSetup } from './cloud'
 import { host } from './host'
@@ -46,31 +46,97 @@ function dataDir(): string {
 }
 
 const stateFile = () => join(dataDir(), 'office.json')
+/** The office as it stood a little while ago, kept in case the main file is ever damaged. */
+const backupFile = () => join(dataDir(), 'office.backup.json')
 const keyFile = () => join(dataDir(), 'anthropic-key.bin')
 
-export function loadState(): PersistedState {
-  try {
-    const raw = JSON.parse(readFileSync(stateFile(), 'utf8')) as Partial<PersistedState>
-    return {
-      tasks: raw.tasks ?? [],
-      approvals: raw.approvals ?? [],
-      leads: raw.leads ?? [],
-      notes: raw.notes ?? [],
-      ...(raw.cloud ? { cloud: raw.cloud } : {}),
-      routines: raw.routines ?? [],
-      ...(raw.routineLeftovers?.length ? { routineLeftovers: raw.routineLeftovers } : {}),
-      settings: { ...DEFAULT_SETTINGS, ...(raw.settings ?? {}) }
-    }
-  } catch {
-    return { tasks: [], approvals: [], leads: [], notes: [], settings: { ...DEFAULT_SETTINGS } }
+/** How often the earlier copy is refreshed while the office is open. */
+const BACKUP_EVERY_MS = 10 * 60_000
+
+const fresh = (): PersistedState => ({ tasks: [], approvals: [], leads: [], notes: [], routines: [], settings: { ...DEFAULT_SETTINGS } })
+
+/** Throws when the text isn't a saved office: cut short, empty or not ours. */
+function parseState(text: string): PersistedState {
+  const raw = JSON.parse(text) as Partial<PersistedState> | null
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Not a saved office.')
+  for (const list of ['tasks', 'approvals', 'leads', 'notes', 'routines'] as const) {
+    if (raw[list] !== undefined && !Array.isArray(raw[list])) throw new Error('Not a saved office.')
+  }
+  return {
+    tasks: raw.tasks ?? [],
+    approvals: raw.approvals ?? [],
+    leads: raw.leads ?? [],
+    notes: raw.notes ?? [],
+    ...(raw.cloud ? { cloud: raw.cloud } : {}),
+    routines: raw.routines ?? [],
+    ...(raw.routineLeftovers?.length ? { routineLeftovers: raw.routineLeftovers } : {}),
+    settings: { ...DEFAULT_SETTINGS, ...(raw.settings ?? {}) }
   }
 }
 
+let trouble: string | null = null
+let lastBackup = 0
+
+/** What went wrong reading the saved office at start-up, in words for the user. Null when nothing did. */
+export const loadTrouble = (): string | null => trouble
+
+/**
+ * Reads the saved office. A file that can't be read is never thrown away or written over: it's moved aside
+ * under a name with the date in it, and the office opens from the earlier copy when there is one.
+ */
+export function loadState(): PersistedState {
+  trouble = null
+  lastBackup = 0
+  if (!existsSync(stateFile())) return fresh()
+  try {
+    return parseState(readFileSync(stateFile(), 'utf8'))
+  } catch {
+    const aside = join(dataDir(), `office.damaged-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
+    let kept = true
+    try {
+      renameSync(stateFile(), aside)
+    } catch {
+      kept = false
+    }
+    const where = kept ? ` The damaged file was kept as ${aside}.` : ''
+    try {
+      const earlier = parseState(readFileSync(backupFile(), 'utf8'))
+      trouble = `The file your office is saved in couldn't be read, so it was opened from the copy made a little earlier. The last few minutes of changes may be missing.${where}`
+      return earlier
+    } catch {
+      trouble = `The file your office is saved in couldn't be read and there was no earlier copy to open, so the office has started empty.${where}`
+      return fresh()
+    }
+  }
+}
+
+/** Writes a file so that it's either the old one or the whole new one on disk, never part of each. */
+function writeWhole(file: string, text: string): void {
+  const tmp = file + '.tmp'
+  const fd = openSync(tmp, 'w')
+  try {
+    writeSync(fd, text, null, 'utf8')
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+  renameSync(tmp, file)
+}
+
 export function saveState(state: PersistedState): void {
-  // Write then rename so a crash never leaves a half-written file.
-  const tmp = stateFile() + '.tmp'
-  writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8')
-  renameSync(tmp, stateFile())
+  // Before the first save of a session, and every so often after that, keep the file as it stands as the
+  // earlier copy. It's always a file this app read or wrote in full, so it's one that can be opened.
+  const now = Date.now()
+  if (now - lastBackup >= BACKUP_EVERY_MS && existsSync(stateFile())) {
+    try {
+      copyFileSync(stateFile(), backupFile() + '.tmp')
+      renameSync(backupFile() + '.tmp', backupFile())
+      lastBackup = now
+    } catch {
+      // No earlier copy this time. Saving the office itself matters more.
+    }
+  }
+  writeWhole(stateFile(), JSON.stringify(state, null, 2))
 }
 
 /**

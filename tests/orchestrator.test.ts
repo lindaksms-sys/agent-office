@@ -849,3 +849,109 @@ describe("work on Anthropic's cloud", () => {
     expect(again.cloud?.sessionId).toBe('sesn_1')
   })
 })
+
+describe('Stopping a task', () => {
+  /** An office whose agents write a little and then carry on until they're told to stop. */
+  function office(written = 'Half a draft') {
+    const run = vi.fn(
+      (_k: string, _a: unknown, _t: unknown, _s: unknown, cb: RunCallbacks, signal: AbortSignal) =>
+        new Promise<{ output: string; approvalsRequested: number }>((_done, reject) => {
+          if (written) cb.onText(written)
+          signal.addEventListener('abort', () => reject(new Error('Stopped.')))
+        })
+    )
+    const o = new Orchestrator({
+      agents: AGENTS,
+      load: () => ({
+        tasks: [],
+        approvals: [],
+        settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: false, searchLimit: 20, blogRules: '' }
+      }),
+      save: () => {},
+      getApiKey: () => 'test-key',
+      run,
+      onChange: () => {}
+    })
+    return { o, run }
+  }
+  const rae = (o: Orchestrator) => o.snapshot().agents.find((a) => a.id === 'research')!
+
+  it('keeps the task on the board with what was written so far', async () => {
+    const { o } = office()
+    const task = o.createTask({ title: 'Look into it', brief: '', assignee: 'research', tags: [] })
+    expect(o.snapshot().tasks[0].status).toBe('in-progress')
+
+    o.stopTask(task.id)
+    await flush()
+
+    const stopped = o.snapshot().tasks[0]
+    expect(stopped.status).toBe('failed')
+    expect(stopped.error).toMatch(/You stopped this/)
+    expect(stopped.output).toBe('Half a draft')
+    expect(rae(o).taskId).toBeNull()
+    expect(rae(o).status).toBe('Having a coffee')
+    expect(rae(o).log.at(-1)?.text).toBe('Stopped "Look into it" when you asked')
+  })
+
+  it("doesn't start the work again by itself, and Try again starts it over", async () => {
+    const { o, run } = office()
+    const task = o.createTask({ title: 'Look into it', brief: '', assignee: 'research', tags: [] })
+    o.stopTask(task.id)
+    await flush()
+    expect(run).toHaveBeenCalledOnce()
+
+    o.retryTask(task.id)
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(o.snapshot().tasks[0].status).toBe('in-progress')
+  })
+
+  it('frees the agent for the next task', async () => {
+    const { o, run } = office()
+    const first = o.createTask({ title: 'First', brief: '', assignee: 'research', tags: [] })
+    o.createTask({ title: 'Second', brief: '', assignee: 'research', tags: [] })
+    expect(run).toHaveBeenCalledOnce()
+
+    o.stopTask(first.id)
+    await flush()
+
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(o.snapshot().tasks.find((t) => t.title === 'Second')?.status).toBe('in-progress')
+  })
+
+  it("keeps a finished task's earlier work when it's a follow-up that's stopped", async () => {
+    const { o } = office('A new answer, half')
+    const task = o.createTask({ title: 'Look into it', brief: '', assignee: 'research', tags: [] })
+    o.stopTask(task.id)
+    await flush()
+    // Make it a finished task with a follow-up under way, as the board would have it.
+    const done = { ...o.snapshot().tasks[0], status: 'done' as const, output: 'The first answer', error: undefined }
+    const again = new Orchestrator({
+      agents: AGENTS,
+      load: () => ({
+        tasks: [done],
+        approvals: [],
+        settings: { model: 'claude-opus-5-5', effort: 'medium', autopilot: false, searchLimit: 20, blogRules: '' }
+      }),
+      save: () => {},
+      getApiKey: () => 'test-key',
+      run: (_k, _a, _t, _s, cb, signal) =>
+        new Promise((_d, reject) => {
+          cb.onText('A new answer, half')
+          signal.addEventListener('abort', () => reject(new Error('Stopped.')))
+        }),
+      onChange: () => {}
+    })
+    expect(again.followUpTask(done.id, 'Make it shorter')).toBe(true)
+    again.stopTask(done.id)
+    await flush()
+    const after = again.snapshot().tasks[0]
+    expect(after.output).toBe('The first answer')
+    expect(after.status).toBe('failed')
+  })
+
+  it('does nothing to a task nobody is working on', () => {
+    const { o } = office()
+    o.stopTask('no-such-task')
+    expect(o.snapshot().tasks).toEqual([])
+  })
+})

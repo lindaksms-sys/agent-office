@@ -13,7 +13,7 @@ import { electronHost } from './hosts/electron'
 import { deleteMedia, isJpeg, isPng, previewMedia, storeDesign, storeMedia } from './media'
 import { mediaDir, routineKeeper, startOffice } from './office'
 import type { Orchestrator } from './orchestrator'
-import { clearApiKey, saveApiKey } from './store'
+import { clearApiKey, loadTrouble, saveApiKey } from './store'
 
 /** Set AGENT_OFFICE_DEMO=1 to run with canned output and no API key. For development only. */
 const DEMO = process.env.AGENT_OFFICE_DEMO === '1'
@@ -50,7 +50,18 @@ function createWindow(): void {
   }
 }
 
+// Two copies of the office would both save over the same file and both start the same routines. The second
+// one to open hands over to the first and goes away.
+const FIRST = app.requestSingleInstanceLock()
+if (!FIRST) app.quit()
+app.on('second-instance', () => {
+  if (!win) return
+  if (win.isMinimized()) win.restore()
+  win.focus()
+})
+
 app.whenReady().then(async () => {
+  if (!FIRST) return
   setHost(electronHost)
   orchestrator = await startOffice({ demo: DEMO, onChange: (snap) => win?.webContents.send('office:snapshot', snap) })
 
@@ -59,6 +70,7 @@ app.whenReady().then(async () => {
     orchestrator.createTask(input)
   })
   ipcMain.handle('office:delete-task', (_e, id: string) => orchestrator.deleteTask(id))
+  ipcMain.handle('office:stop-task', (_e, id: string) => orchestrator.stopTask(String(id)))
   ipcMain.handle('office:retry-task', (_e, id: string) => orchestrator.retryTask(id))
   ipcMain.handle('office:follow-up-task', (_e, id: string, text: string) => orchestrator.followUpTask(id, String(text)))
   ipcMain.handle('office:decide-approval', (_e, id: string, approve: boolean, extras?: ApprovalExtras) =>
@@ -244,6 +256,12 @@ app.whenReady().then(async () => {
 
   createWindow()
   orchestrator.schedule()
+
+  // The saved office couldn't be read. Say what happened and where the damaged file is, once.
+  const trouble = loadTrouble()
+  if (trouble && win) {
+    void dialog.showMessageBox(win, { type: 'warning', title: 'Agent Office', message: "Your saved office couldn't be read", detail: trouble })
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
