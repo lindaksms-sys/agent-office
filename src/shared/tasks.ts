@@ -85,3 +85,8 @@ export function taskAsOneMessage(task: Task): string {
     `Now answer this, as the same piece of work:\n\n${turns[turns.length - 1].content}`
   )
 }
+
+/** Everything the user has written on a task: its title, brief and follow-ups. Never an agent's words. */
+export function taskWords(task: Pick<Task, 'title' | 'brief' | 'followUps'>): string {
+  return [task.title, task.brief, ...(task.followUps ?? []).map((f) => f.ask)].join('\n')
+}

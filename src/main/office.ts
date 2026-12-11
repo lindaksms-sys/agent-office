@@ -5,13 +5,18 @@ import { canDeliver, connectionStatuses, deliver, initConnections } from './conn
 import { anthropicCloud, runTask } from './cloud'
 import { runDemoTask } from './demo'
 import { host } from './host'
-import { deleteMedia, pruneMedia, readMedia } from './media'
+import { deliveryTarget } from '@shared/delivery'
+import { attachShot, deleteMedia, pruneMedia, readMedia } from './media'
+import { deleteProjectFiles, deleteShot, pruneShots, shotPath } from './project-files'
 import { Orchestrator } from './orchestrator'
 import { anthropicSchedules, RoutineKeeper } from './routines'
 import { initApiKey, loadApiKey, loadState, saveState } from './store'
 
 /** Where copies of the pictures and videos attached to posts are kept. */
 export const mediaDir = () => join(host().dataDir(), 'media')
+
+/** Where copies of the screenshots the user keeps with their projects are kept. */
+export const projectsDir = () => join(host().dataDir(), 'projects')
 
 let keeper: RoutineKeeper | null = null
 
@@ -52,6 +57,10 @@ export async function startOffice(options: OfficeOptions): Promise<Orchestrator>
     deliver: async (approval, title, notes) =>
       deliver(approval, title, notes, approval.media ? readMedia(mediaDir(), approval.id, approval.media) : undefined),
     dropMedia: (id) => deleteMedia(mediaDir(), id),
+    attachShot: (approval, projectId, shot) =>
+      attachShot(mediaDir(), approval.id, shotPath(projectsDir(), projectId, shot.id), shot, deliveryTarget(approval)),
+    dropShot: (projectId, shotId) => deleteShot(projectsDir(), projectId, shotId),
+    dropProject: (projectId) => deleteProjectFiles(projectsDir(), projectId),
     cloudSchedules: !demo,
     onSaved: () => keeper?.nudge()
   })
@@ -80,5 +89,6 @@ export async function startOffice(options: OfficeOptions): Promise<Orchestrator>
       .approvals.filter((a) => a.media && a.delivery?.state !== 'sent' && a.status !== 'rejected')
       .map((a) => a.id)
   )
+  pruneShots(projectsDir(), new Map(orchestrator.snapshot().projects.map((p) => [p.id, new Set(p.shots.map((x) => x.id))])))
   return orchestrator
 }

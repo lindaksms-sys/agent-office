@@ -3,7 +3,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { notesFor } from '@shared/memory'
 import { cronFor, describeWhen } from '@shared/routines'
 import { briefMessage } from '@shared/tasks'
-import type { AgentDefinition, Lead, Routine, Settings, TeamNote } from '@shared/types'
+import type { AgentDefinition, Lead, Project, Routine, Settings, TeamNote } from '@shared/types'
 import { systemFor, toolSpecs, type ToolSpec } from './agent-tools'
 import { cloudBudget, cloudNote, cloudTools, ensureEnvironment, type CloudApi } from './cloud'
 import type { Orchestrator, RoutineRun } from './orchestrator'
@@ -146,17 +146,23 @@ export const routineAgentName = (routine: Pick<Routine, 'title'>) => `Agent Offi
 export function planFor(
   routine: Routine,
   agent: AgentDefinition,
-  office: { settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules' | 'cloudCap'>; notes: TeamNote[]; leads: Lead[] },
+  office: {
+    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules' | 'cloudCap'>
+    notes: TeamNote[]
+    leads: Lead[]
+    projects?: Project[]
+  },
   timezone: string
 ): RoutinePlan {
-  const tools = toolSpecs(agent, true)
-  const settings = { ...office.settings, notes: notesFor(agent.id, office.notes) }
+  const projects = office.projects ?? []
+  const tools = toolSpecs(agent, true, projects)
+  const settings = { ...office.settings, notes: notesFor(agent.id, office.notes), projects }
   return {
     name: routineAgentName(routine),
     description: `${agent.name} (${agent.role}): ${describeWhen(routine.when)}.`,
     model: office.settings.model,
     effort: office.settings.effort,
-    system: [systemFor(agent, settings, true), cloudNote(agent, tools, agent.leads ? office.leads : []), routineNote(routine)].join('\n\n'),
+    system: [systemFor(agent, settings, true, `${routine.title}\n${routine.brief}`, true), cloudNote(agent, tools, agent.leads ? office.leads : []), routineNote(routine)].join('\n\n'),
     tools,
     webSearch: !!agent.webSearch,
     message: briefMessage(routine.title, routine.brief),

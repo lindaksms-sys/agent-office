@@ -6,7 +6,7 @@ export type CameraView = 'close' | 'overview' | 'board'
 interface UiState {
   snap: AppSnapshot | null
   selectedAgent: string | null
-  tab: 'board' | 'leads' | 'approvals' | 'memory' | 'routines' | 'settings'
+  tab: 'board' | 'leads' | 'approvals' | 'memory' | 'projects' | 'routines' | 'settings'
   /** Ask the 3D camera to fly somewhere. The number changes every time so repeat asks still count. */
   cameraRequest: { view: CameraView; n: number } | null
   /** A newer version of the app that's out, once that's known. */
@@ -46,5 +46,6 @@ export const EMPTY_TASKS: AppSnapshot['tasks'] = []
 export const EMPTY_APPROVALS: AppSnapshot['approvals'] = []
 export const EMPTY_LEADS: AppSnapshot['leads'] = []
 export const EMPTY_NOTES: AppSnapshot['notes'] = []
+export const EMPTY_PROJECTS: AppSnapshot['projects'] = []
 export const EMPTY_ROUTINES: AppSnapshot['routines'] = []
 export const EMPTY_CONNECTIONS: AppSnapshot['connections'] = []

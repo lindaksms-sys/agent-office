@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
-import { pendingFollowUp, taskConversation } from '@shared/tasks'
-import type { AgentDefinition, CloudRun, Lead, NewLead, Settings, Task, TeamNote } from '@shared/types'
-import { answerTool, searchBudget, systemFor, toolSpecs, toolStatus } from './agent-tools'
+import { pendingFollowUp, taskConversation, taskWords } from '@shared/tasks'
+import type { AgentDefinition, CloudRun, Lead, NewLead, Project, Settings, Task } from '@shared/types'
+import { answerTool, searchBudget, systemFor, toolSpecs, toolStatus, type AgentContext } from './agent-tools'
 import type { CloudSetup } from './cloud'
 
 export { blogRulesNote, searchBudget, searchBudgetNote } from './agent-tools'
@@ -11,11 +11,13 @@ export interface RunCallbacks {
   onStatus(activity: 'thinking' | 'researching' | 'writing', status: string): void
   onText(delta: string): void
   /** Called when the agent wants something sent. Returns the approval id. */
-  onApprovalRequest(req: { channel: string; destination: string; content: string; reason: string; design?: string }): string
+  onApprovalRequest(req: { channel: string; destination: string; content: string; reason: string; design?: string; screenshot?: string }): string
   /** Called when the agent has found a lead. Says whether it was added or was already on the list. */
   onSaveLead(lead: NewLead): { saved: boolean; total: number }
   /** The leads list as it stands. */
   getLeads(): Lead[]
+  /** The user's projects as they stand. Left out, agents can't read any. */
+  getProjects?(): Project[]
   /**
    * Called when the agent wants the team to remember something the user said. Says whether it was kept,
    * is waiting for the user's OK or was already known, or why it couldn't be kept. Left out, agents can't remember.
@@ -72,7 +74,7 @@ export async function runAgentTask(
   apiKey: string,
   agent: AgentDefinition,
   task: Task,
-  settings: Pick<Settings, 'model' | 'effort' | 'searchLimit'> & { blogRules?: string; notes?: TeamNote[] },
+  settings: Pick<Settings, 'model' | 'effort'> & AgentContext,
   cb: RunCallbacks,
   signal?: AbortSignal,
   makeClient: (apiKey: string) => ClaudeClient = (key) => new Anthropic({ apiKey: key })
@@ -88,13 +90,13 @@ async function runInner(
   client: ClaudeClient,
   agent: AgentDefinition,
   task: Task,
-  settings: Pick<Settings, 'model' | 'effort' | 'searchLimit'> & { blogRules?: string; notes?: TeamNote[] },
+  settings: Pick<Settings, 'model' | 'effort'> & AgentContext,
   cb: RunCallbacks,
   signal?: AbortSignal
 ): Promise<RunResult> {
-  const tools: Anthropic.Beta.BetaToolUnion[] = toolSpecs(agent, !!cb.onRemember).map((spec) => ({ ...spec, strict: true }))
+  const tools: Anthropic.Beta.BetaToolUnion[] = toolSpecs(agent, !!cb.onRemember, settings.projects).map((spec) => ({ ...spec, strict: true }))
   if (agent.webSearch) tools.push({ type: 'web_search_20260318', name: 'web_search', max_uses: searchBudget(settings.searchLimit) })
-  const system = systemFor(agent, settings, !!cb.onRemember)
+  const system = systemFor(agent, settings, !!cb.onRemember, taskWords(task))
 
   // The brief on its own, or the whole conversation so far when this is a follow-up.
   const messages: Anthropic.Beta.BetaMessageParam[] = taskConversation(task)

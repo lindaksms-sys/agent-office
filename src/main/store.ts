@@ -7,6 +7,7 @@ import {
   DEFAULT_SEARCH_LIMIT,
   type Approval,
   type Lead,
+  type Project,
   type Routine,
   type RoutineCloud,
   type Settings,
@@ -19,6 +20,8 @@ export interface PersistedState {
   approvals: Approval[]
   leads: Lead[]
   notes: TeamNote[]
+  /** What the user has built. Missing in files saved before projects existed. */
+  projects?: Project[]
   /** What the app has set up on Anthropic's cloud. Missing until the first task runs there. */
   cloud?: CloudSetup
   /** Tasks the team starts by itself at set times. Missing in files saved before routines existed. */
@@ -58,13 +61,13 @@ const keyFile = () => join(dataDir(), 'anthropic-key.bin')
 /** How often the earlier copy is refreshed while the office is open. */
 const BACKUP_EVERY_MS = 10 * 60_000
 
-const fresh = (): PersistedState => ({ tasks: [], approvals: [], leads: [], notes: [], routines: [], settings: { ...DEFAULT_SETTINGS } })
+const fresh = (): PersistedState => ({ tasks: [], approvals: [], leads: [], notes: [], projects: [], routines: [], settings: { ...DEFAULT_SETTINGS } })
 
 /** Throws when the text isn't a saved office: cut short, empty or not ours. */
 function parseState(text: string): PersistedState {
   const raw = JSON.parse(text) as Partial<PersistedState> | null
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Not a saved office.')
-  for (const list of ['tasks', 'approvals', 'leads', 'notes', 'routines'] as const) {
+  for (const list of ['tasks', 'approvals', 'leads', 'notes', 'projects', 'routines'] as const) {
     if (raw[list] !== undefined && !Array.isArray(raw[list])) throw new Error('Not a saved office.')
   }
   return {
@@ -72,6 +75,7 @@ function parseState(text: string): PersistedState {
     approvals: raw.approvals ?? [],
     leads: raw.leads ?? [],
     notes: raw.notes ?? [],
+    projects: raw.projects ?? [],
     ...(raw.cloud ? { cloud: raw.cloud } : {}),
     routines: raw.routines ?? [],
     ...(raw.routineLeftovers?.length ? { routineLeftovers: raw.routineLeftovers } : {}),

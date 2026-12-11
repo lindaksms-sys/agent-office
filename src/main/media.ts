@@ -1,7 +1,7 @@
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { mediaProblem, mediaType } from '@shared/media'
-import type { ApprovalMedia, ConnectionId } from '@shared/types'
+import type { ApprovalMedia, ConnectionId, ProjectShot } from '@shared/types'
 
 /**
  * Keeps the pictures and videos the user attaches to posts. Each one is copied into the app's own
@@ -21,7 +21,7 @@ function fileFor(dir: string, approvalId: string): string {
 }
 
 /** True when the file's first bytes are what its name says it is. A renamed file would only fail later, on upload. */
-function looksLike(mime: string, head: Buffer): boolean {
+export function looksLike(mime: string, head: Buffer): boolean {
   if (mime === 'image/jpeg') return head[0] === 0xff && head[1] === 0xd8
   if (mime === 'image/png') return head.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))
   if (mime === 'image/gif') return head.subarray(0, 4).toString('latin1') === 'GIF8'
@@ -111,4 +111,25 @@ export function pruneMedia(dir: string, keep: Iterable<string>): void {
   for (const name of readdirSync(dir)) {
     if (!wanted.has(name)) rmSync(join(dir, name), { force: true })
   }
+}
+
+/**
+ * Puts a copy of one of the user's project screenshots on a post, as if they'd attached it themselves.
+ * Gives back what to note on the approval, or null when the file is gone or this kind of post can't take it.
+ */
+export function attachShot(
+  dir: string,
+  approvalId: string,
+  shotPath: string,
+  shot: Pick<ProjectShot, 'name' | 'mime'>,
+  target: ConnectionId | null
+): ApprovalMedia | null {
+  if (!existsSync(shotPath)) return null
+  const size = statSync(shotPath).size
+  const media: ApprovalMedia = { kind: 'image', mime: shot.mime, name: shot.name.slice(0, 200), size }
+  if (mediaProblem(target, media)) return null
+  if (!looksLike(shot.mime, firstBytes(shotPath, 12))) return null
+  mkdirSync(dir, { recursive: true })
+  copyFileSync(shotPath, fileFor(dir, approvalId))
+  return media
 }

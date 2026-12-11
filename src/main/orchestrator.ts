@@ -4,6 +4,7 @@ import { blogNotes } from '@shared/blog'
 import { isPictureLink } from '@shared/delivery'
 import { sameLead } from '@shared/leads'
 import { cleanNote, NOTES_MAX, notesFor, sameNote } from '@shared/memory'
+import { cleanProject, findShot, PROJECT_LIMITS, PROJECTS_MAX, sameProjectName } from '@shared/projects'
 import { cleanRoutine, isDue, ROUTINES_MAX, runDay, runTitle } from '@shared/routines'
 import { canFollowUp, pendingFollowUp } from '@shared/tasks'
 import { BLOG_RULES_LIMIT, CLOUD_CAPS, DEFAULT_CLOUD_CAP } from '@shared/types'
@@ -19,6 +20,9 @@ import type {
   LeadStatus,
   NewRoutineInput,
   NewTaskInput,
+  Project,
+  ProjectInput,
+  ProjectShot,
   Routine,
   RoutineCloud,
   Settings,
@@ -37,6 +41,8 @@ export interface OfficeState {
   leads?: Lead[]
   /** What the team remembers between tasks. Missing in files saved before memory existed. */
   notes?: TeamNote[]
+  /** What the user has built, for the team to write about. Missing in files saved before projects existed. */
+  projects?: Project[]
   /** What the app has set up on Anthropic's cloud. Missing until the first task runs there. */
   cloud?: CloudSetup
   /** Tasks the team starts by itself at set times. Missing in files saved before routines existed. */
@@ -66,7 +72,7 @@ export interface OrchestratorDeps {
     apiKey: string,
     agent: AgentDefinition,
     task: Task,
-    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules' | 'runsOn' | 'cloudCap'> & { notes?: TeamNote[] },
+    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules' | 'runsOn' | 'cloudCap'> & { notes?: TeamNote[]; projects?: Project[] },
     cb: RunCallbacks,
     signal: AbortSignal
   ): Promise<RunResult>
@@ -81,6 +87,15 @@ export interface OrchestratorDeps {
   deliver?(approval: Approval, taskTitle: string, notes: string): Promise<{ detail: string; link?: string; note?: string }>
   /** Throws away the stored copy of a file attached to an approval, once it's no longer needed. */
   dropMedia?(approvalId: string): void
+  /**
+   * Puts a copy of a project screenshot on an approval as its picture. Gives back what to note on the
+   * approval, or null when it couldn't be done (the file has gone, or this kind of post can't take it).
+   */
+  attachShot?(approval: Approval, projectId: string, shot: ProjectShot): ApprovalMedia | null
+  /** Throws away the kept copy of a project screenshot. */
+  dropShot?(projectId: string, shotId: string): void
+  /** Throws away every kept screenshot of a project. */
+  dropProject?(projectId: string): void
   /**
    * True when something is keeping routines running on Anthropic's cloud while that's where the team works.
    * Then the office leaves the timing to it. Otherwise routines are started here, while the office is open.
@@ -109,6 +124,7 @@ export class Orchestrator {
   private approvals: Approval[]
   private leads: Lead[]
   private notes: TeamNote[]
+  private projects: Project[]
   private cloud: CloudSetup
   private routines: Routine[]
   private routineLeftovers: RoutineCloud[]
@@ -144,6 +160,7 @@ export class Orchestrator {
     )
     this.leads = state.leads ?? []
     this.notes = state.notes ?? []
+    this.projects = state.projects ?? []
     this.cloud = state.cloud ?? { agents: {} }
     this.routines = state.routines ?? []
     this.routineLeftovers = state.routineLeftovers ?? []
@@ -171,6 +188,7 @@ export class Orchestrator {
       approvals: this.approvals.map((a) => ({ ...a })),
       leads: this.leads.map((l) => ({ ...l })),
       notes: this.notes.map((n) => ({ ...n })),
+      projects: this.projects.map((p) => ({ ...p, links: p.links.map((l) => ({ ...l })), shots: p.shots.map((x) => ({ ...x })) })),
       connections: this.deps.connections?.() ?? [],
       settings: { ...this.settings, hasApiKey: !!this.deps.getApiKey() }
     }
@@ -182,6 +200,7 @@ export class Orchestrator {
       approvals: this.approvals,
       leads: this.leads,
       notes: this.notes,
+      projects: this.projects,
       ...(this.cloud.environmentId ? { cloud: this.cloud } : {}),
       routines: this.routines,
       ...(this.routineLeftovers.length > 0 ? { routineLeftovers: this.routineLeftovers } : {}),
@@ -482,6 +501,81 @@ export class Orchestrator {
     this.emit(true)
   }
 
+  /** Adds a project, or changes one when `input.id` names it. Gives back its id, or why it couldn't be saved. */
+  saveProject(input: ProjectInput): { id: string } | { problem: string } {
+    const clean = cleanProject(input)
+    if ('problem' in clean) return clean
+    const id = typeof input.id === 'string' && input.id ? input.id : null
+    const existing = id ? this.projects.find((p) => p.id === id) : undefined
+    if (id && !existing) return { problem: 'That project has been removed.' }
+    if (this.projects.some((p) => p.id !== id && sameProjectName(p.name, clean.name))) {
+      return { problem: `There's already a project called "${clean.name}". Give this one another name.` }
+    }
+    const now = this.now()
+    if (existing) {
+      this.projects = this.projects.map((p) => (p.id === existing.id ? { ...p, ...clean, updatedAt: now } : p))
+    } else {
+      if (this.projects.length >= PROJECTS_MAX) return { problem: `You can keep up to ${PROJECTS_MAX} projects. Remove one that's done with first.` }
+      this.projects = [...this.projects, { id: randomUUID(), ...clean, shots: [], createdAt: now, updatedAt: now }]
+    }
+    this.persist()
+    this.emit(true)
+    return { id: existing?.id ?? this.projects[this.projects.length - 1].id }
+  }
+
+  deleteProject(id: string): void {
+    if (!this.projects.some((p) => p.id === id)) return
+    this.projects = this.projects.filter((p) => p.id !== id)
+    this.deps.dropProject?.(id)
+    this.persist()
+    this.emit(true)
+  }
+
+  /** The project with this id, if there is one. */
+  project(id: string): Project | undefined {
+    const found = this.projects.find((p) => p.id === id)
+    return found ? { ...found, shots: found.shots.map((x) => ({ ...x })) } : undefined
+  }
+
+  /** How many more screenshots this project can take. */
+  roomForShots(projectId: string): number {
+    const project = this.projects.find((p) => p.id === projectId)
+    return project ? Math.max(0, PROJECT_LIMITS.shots - project.shots.length) : 0
+  }
+
+  /** Notes screenshots whose files have been kept. Any there isn't room for are refused and their files dropped. */
+  addProjectShots(projectId: string, shots: ProjectShot[]): number {
+    const room = this.roomForShots(projectId)
+    const kept = shots.slice(0, room)
+    for (const extra of shots.slice(room)) this.deps.dropShot?.(projectId, extra.id)
+    if (kept.length === 0) return 0
+    this.projects = this.projects.map((p) => (p.id === projectId ? { ...p, shots: [...p.shots, ...kept], updatedAt: this.now() } : p))
+    this.persist()
+    this.emit(true)
+    return kept.length
+  }
+
+  captionProjectShot(projectId: string, shotId: string, raw: string): void {
+    const caption = String(raw ?? '').replace(/\s+/g, ' ').trim().slice(0, PROJECT_LIMITS.caption)
+    const project = this.projects.find((p) => p.id === projectId)
+    const shot = project?.shots.find((x) => x.id === shotId)
+    if (!project || !shot || shot.caption === caption) return
+    this.projects = this.projects.map((p) =>
+      p.id === projectId ? { ...p, shots: p.shots.map((x) => (x.id === shotId ? { ...x, caption } : x)), updatedAt: this.now() } : p
+    )
+    this.persist()
+    this.emit(true)
+  }
+
+  removeProjectShot(projectId: string, shotId: string): void {
+    const project = this.projects.find((p) => p.id === projectId)
+    if (!project?.shots.some((x) => x.id === shotId)) return
+    this.projects = this.projects.map((p) => (p.id === projectId ? { ...p, shots: p.shots.filter((x) => x.id !== shotId), updatedAt: this.now() } : p))
+    this.deps.dropShot?.(projectId, shotId)
+    this.persist()
+    this.emit(true)
+  }
+
   updateSettings(patch: Partial<Omit<Settings, 'hasApiKey'>>): void {
     const ranOn = this.settings.runsOn ?? 'computer'
     this.settings = { ...this.settings, ...patch }
@@ -736,7 +830,8 @@ export class Orchestrator {
           runsOn: this.settings.runsOn,
           cloudCap: this.settings.cloudCap,
           // The notes as they stand when the work starts. A note kept halfway through applies from the next task.
-          notes: notesFor(agent.id, this.notes)
+          notes: notesFor(agent.id, this.notes),
+          projects: this.projects
         },
         {
           onStatus: (activity, status) => {
@@ -750,7 +845,7 @@ export class Orchestrator {
             this.setAgent(agent.id, { liveOutput: (cur?.liveOutput ?? '') + delta })
             this.emit()
           },
-          onApprovalRequest: (req) => {
+          onApprovalRequest: ({ screenshot, ...req }) => {
             const approval: Approval = {
               id: randomUUID(),
               taskId: task.id,
@@ -758,6 +853,12 @@ export class Orchestrator {
               ...req,
               status: 'pending',
               createdAt: this.now()
+            }
+            // A screenshot of one of the user's projects goes on as the post's picture, as if they'd attached it.
+            const found = screenshot ? findShot(screenshot, this.projects) : undefined
+            if (found) {
+              const media = this.deps.attachShot?.(approval, found.project.id, found.shot)
+              if (media) approval.media = media
             }
             this.approvals = [...this.approvals, approval]
             this.setAgent(agent.id, {}, `Asked for your OK on a ${req.channel.toLowerCase()}`)
@@ -782,6 +883,7 @@ export class Orchestrator {
             return { saved: true, total: this.leads.length }
           },
           getLeads: () => this.leads.map((l) => ({ ...l })),
+          getProjects: () => this.projects,
           onRemember: (text, about) => {
             const result = this.addNote(text, about === 'me' ? agent.id : 'everyone', agent.id, task.id)
             if ('outcome' in result && result.outcome !== 'known') {

@@ -243,3 +243,27 @@ button.link { background: none; border: 0; padding: 0; color: #7fb2ff; text-deco
 button.tiny { padding: 2px 8px; font-size: 11px; margin-left: 8px; text-transform: none; letter-spacing: 0; }
 .clear-sure { margin-left: 8px; font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--text); }
 .about p { margin: 0 0 8px; }
+
+/* Projects tab */
+.add-project { margin-bottom: 14px; }
+.project-form { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; background: var(--panel-2); border-radius: 8px; padding: 12px; }
+.project-form input, .project-form textarea { width: 100%; }
+.project-form textarea { resize: vertical; }
+.project-form .right { text-align: right; margin: 0; }
+.project-form .link-row { margin-top: 0; }
+.project-form .link-row > input:first-child { flex: 0 0 34%; }
+.project-form .link-row button { padding: 4px 10px; }
+.project-form .check { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; }
+.project-form .check input { width: auto; margin-top: 3px; }
+.block { display: block; }
+.project .brief { white-space: pre-wrap; }
+.project-links { margin: 4px 0 8px; padding-left: 18px; }
+.shots { display: flex; flex-direction: column; gap: 10px; margin: 8px 0; }
+.shot { display: flex; gap: 10px; align-items: flex-start; }
+.shot img { width: 96px; height: 72px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); cursor: zoom-in; flex: none; }
+.shot img.big { width: 100%; height: auto; object-fit: contain; cursor: zoom-out; }
+.shot:has(img.big) { flex-direction: column; }
+.shot-missing { width: 96px; height: 72px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line); border-radius: 6px; flex: none; }
+.shot-about { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.shot-about input { width: 100%; }
+.shot-about .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

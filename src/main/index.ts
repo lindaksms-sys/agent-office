@@ -7,12 +7,14 @@ import { getAgent } from '@shared/agents'
 import { deliveryTarget } from '@shared/delivery'
 import { LEAD_STATUSES, leadsCsv } from '@shared/leads'
 import { mediaEndings, takesMedia, takesVideo } from '@shared/media'
-import type { ApprovalExtras, ConnectionId, LeadStatus, NewRoutineInput, NewTaskInput, Settings, WebsiteDetails } from '@shared/types'
+import type { ApprovalExtras, ConnectionId, LeadStatus, NewRoutineInput, NewTaskInput, ProjectInput, ProjectShot, Settings, WebsiteDetails } from '@shared/types'
 import { chooseAccount, connectAccount, connectWebsiteAccount, disconnect, reconnectAccount } from './connections'
 import { setHost } from './host'
 import { electronHost } from './hosts/electron'
 import { deleteMedia, isJpeg, isPng, previewMedia, storeDesign, storeMedia } from './media'
-import { mediaDir, routineKeeper, startOffice } from './office'
+import { mediaDir, projectsDir, routineKeeper, startOffice } from './office'
+import { previewShot, storeShot } from './project-files'
+import { PROJECT_LIMITS, SHOT_ENDINGS } from '@shared/projects'
 import type { Orchestrator } from './orchestrator'
 import { startUpCheck } from './smoke'
 import { clearApiKey, loadTrouble, officeFile, officeFolder, saveApiKey } from './store'
@@ -125,6 +127,46 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('office:keep-note', (_e, id: string) => orchestrator.keepNote(String(id)))
   ipcMain.handle('office:forget-note', (_e, id: string) => orchestrator.forgetNote(String(id)))
+  ipcMain.handle('office:save-project', (_e, input: ProjectInput) => {
+    const result = orchestrator.saveProject(input)
+    return 'problem' in result ? { ok: false, error: result.problem } : { ok: true, id: result.id }
+  })
+  ipcMain.handle('office:delete-project', (_e, id: string) => orchestrator.deleteProject(String(id)))
+  ipcMain.handle('office:add-project-shots', async (_e, projectId: string) => {
+    const id = String(projectId)
+    if (!orchestrator.project(id)) return null
+    const room = orchestrator.roomForShots(id)
+    if (room === 0) return { ok: false, error: `A project can have up to ${PROJECT_LIMITS.shots} screenshots. Remove one first.` }
+    const options = {
+      title: 'Choose screenshots of this project',
+      properties: ['openFile' as const, 'multiSelections' as const],
+      filters: [{ name: 'Pictures', extensions: Object.keys(SHOT_ENDINGS) }]
+    }
+    const { canceled, filePaths } = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    if (canceled || filePaths.length === 0) return null
+    const kept: ProjectShot[] = []
+    const problems: string[] = []
+    for (const path of filePaths.slice(0, room)) {
+      try {
+        kept.push(storeShot(projectsDir(), id, path))
+      } catch (err) {
+        problems.push(err instanceof Error ? err.message : String(err))
+      }
+    }
+    if (filePaths.length > room) problems.push(`Only ${room} more would fit, so the rest were left out.`)
+    orchestrator.addProjectShots(id, kept)
+    return problems.length > 0 ? { ok: kept.length > 0, error: problems.join(' ') } : { ok: true }
+  })
+  ipcMain.handle('office:caption-project-shot', (_e, projectId: string, shotId: string, caption: string) =>
+    orchestrator.captionProjectShot(String(projectId), String(shotId), String(caption ?? ''))
+  )
+  ipcMain.handle('office:remove-project-shot', (_e, projectId: string, shotId: string) =>
+    orchestrator.removeProjectShot(String(projectId), String(shotId))
+  )
+  ipcMain.handle('office:project-shot-preview', (_e, projectId: string, shotId: string) => {
+    const shot = orchestrator.project(String(projectId))?.shots.find((x) => x.id === String(shotId))
+    return shot ? previewShot(projectsDir(), String(projectId), shot) : null
+  })
   ipcMain.handle('office:attach-media', async (_e, id: string) => {
     const approval = orchestrator.snapshot().approvals.find((a) => a.id === String(id))
     if (!approval) return null
