@@ -162,7 +162,7 @@ npm run dist:win   # .exe installer
 
 Pushing a tag like `v0.1.0` (the same number as `version` in `package.json`) builds both installers on GitHub Actions and attaches them to a draft release. Nothing is public until you publish that draft from the repository's Releases page.
 
-Every build made on GitHub is also tried out there: the Windows installer is run and the installed app opened, the Mac disk image is mounted and the app opened from it, and the build fails if the app doesn't start. The same happens on any pull request that touches how the app is built (the **Installers** workflow), without publishing anything, and those installers are kept with the run for two weeks.
+Every build made on GitHub is also tried out there: the Windows installer is run and the installed app opened, each Mac disk image is mounted on a Mac of its own kind (Apple silicon, Intel) and the app opened from it, and the build fails if the app doesn't start. The same happens on any pull request that touches how the app is built (the **Installers** workflow), without publishing anything, and those installers are kept with the run for two weeks.
 
 The Mac build carries an ad-hoc signature, which is what lets it open at all on Apple silicon. It isn't a Developer ID signature and the app isn't notarised, and the Windows installer isn't signed, which is why both systems ask for confirmation.
 

@@ -17,7 +17,8 @@ jobs:
       # One at a time, so the two builds add to the same draft release and don't each start their own.
       max-parallel: 1
       matrix:
-        os: [macos-latest, windows-latest]
+        # macos-latest is Apple silicon. macos-15-intel is the Intel one, which GitHub offers until late 2027.
+        os: [macos-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:

@@ -55,30 +55,26 @@ runs:
         if (-not $report.ok) { throw "The installed app didn't start properly: $($report.why)" }
         if (-not $report.installed) { throw "The app that started wasn't the installed one." }
 
-    # macOS: check each build's signature, then open the Apple silicon one from its disk image and the Intel one from its folder.
+    # macOS: check the build's signature, then mount its disk image and open the app from there. Each kind of
+    # Mac (Apple silicon, Intel) is built and opened on a machine of its own kind.
     - name: Mount it and open the app (macOS)
       if: runner.os == 'macOS'
       shell: bash
       run: |
         set -euo pipefail
         ls -lh dist/*.dmg dist/*.zip
-        check() {
-          local app="$1" report="$2"
-          echo "--- $app"
-          codesign --verify --deep --strict "$app"
-          codesign -dv "$app" 2>&1 | grep -E "^(Identifier|Format|Signature|TeamIdentifier|CodeDirectory)" || true
-          rm -f "$report"
-          AGENT_OFFICE_SMOKE="$report" "$app/Contents/MacOS/Agent Office" &
-          local pid=$!
-          for _ in $(seq 1 180); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-          if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid"; echo "The app didn't finish its start-up check in three minutes."; exit 1; fi
-          test -f "$report" || { echo "The app closed without reporting on its start-up check."; exit 1; }
-          cat "$report"; echo
-          grep -q '"ok": true' "$report" || { echo "The app didn't start properly."; exit 1; }
-        }
-        dmg=$(ls dist/*-arm64.dmg | head -1)
+        dmg=$(ls dist/*.dmg | head -1)
         hdiutil attach "$dmg" -nobrowse -mountpoint /Volumes/agent-office-check >/dev/null
-        check "/Volumes/agent-office-check/Agent Office.app" "$RUNNER_TEMP/start-up-check-arm64.json"
+        app="/Volumes/agent-office-check/Agent Office.app"
+        report="$RUNNER_TEMP/start-up-check.json"
+        codesign --verify --deep --strict "$app"
+        codesign -dv "$app" 2>&1 | grep -E "^(Identifier|Format|Signature|TeamIdentifier|CodeDirectory)" || true
+        AGENT_OFFICE_SMOKE="$report" "$app/Contents/MacOS/Agent Office" &
+        pid=$!
+        for _ in $(seq 1 180); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+        if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid"; echo "The app didn't finish its start-up check in three minutes."; exit 1; fi
         hdiutil detach /Volumes/agent-office-check >/dev/null || true
-        # The Intel build runs here through Rosetta, Apple's translator, which these machines have.
-        check "dist/mac/Agent Office.app" "$RUNNER_TEMP/start-up-check-x64.json"
+        test -f "$report" || { echo "The app closed without reporting on its start-up check."; exit 1; }
+        cat "$report"; echo
+        grep -q '"ok": true' "$report" || { echo "The app didn't start properly."; exit 1; }
+        grep -q "\"arch\": \"$(uname -m | sed 's/x86_64/x64/')\"" "$report" || { echo "The app that started wasn't built for this kind of Mac."; exit 1; }
