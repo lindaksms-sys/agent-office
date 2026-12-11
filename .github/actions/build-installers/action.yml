@@ -28,6 +28,9 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
+        # The Mac build's ad-hoc signature needs no certificate or secret, and without it the app can't open.
+        # electron-builder leaves signing out on pull requests unless told otherwise.
+        CSC_FOR_PULL_REQUEST: true
 
     # Windows: run the installer the way a double-click would (without its questions), then open what it installed.
     - name: Install it and open the app (Windows)
