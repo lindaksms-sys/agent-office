@@ -107,8 +107,39 @@ function TaskCard({ task }: { task: Task }) {
   )
 }
 
+/** Takes finished tasks off the board, after a second click to be sure. */
+function ClearFinished({ count }: { count: number }) {
+  const [sure, setSure] = useState(false)
+  if (count === 0) return null
+  if (!sure) {
+    return (
+      <button className="ghost tiny" onClick={() => setSure(true)} title="Take finished tasks off the board">
+        Clear finished
+      </button>
+    )
+  }
+  return (
+    <span className="clear-sure">
+      Remove {count} finished {count === 1 ? 'task' : 'tasks'}?
+      <button
+        className="ghost tiny danger"
+        onClick={() => {
+          setSure(false)
+          void window.office.clearFinished()
+        }}
+      >
+        Remove
+      </button>
+      <button className="ghost tiny" onClick={() => setSure(false)}>
+        Keep
+      </button>
+    </span>
+  )
+}
+
 export function TaskBoard() {
   const tasks = useOffice((s) => s.snap?.tasks ?? EMPTY_TASKS)
+  const finished = tasks.filter((t) => t.status === 'done' && !pendingFollowUp(t)).length
   return (
     <div className="board">
       <NewTaskForm />
@@ -117,6 +148,7 @@ export function TaskBoard() {
           <div key={col.title} className="column">
             <h3>
               {col.title} <span className="count">{col.tasks.length}</span>
+              {col.title === 'Done' && <ClearFinished count={finished} />}
             </h3>
             {col.tasks.map((t) => (
               <TaskCard key={t.id} task={t} />

@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
-import { writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { getAgent } from '@shared/agents'
@@ -13,7 +13,8 @@ import { electronHost } from './hosts/electron'
 import { deleteMedia, isJpeg, isPng, previewMedia, storeDesign, storeMedia } from './media'
 import { mediaDir, routineKeeper, startOffice } from './office'
 import type { Orchestrator } from './orchestrator'
-import { clearApiKey, loadTrouble, saveApiKey } from './store'
+import { clearApiKey, loadTrouble, officeFile, officeFolder, saveApiKey } from './store'
+import { UpdateWatch } from './updates'
 
 /** Set AGENT_OFFICE_DEMO=1 to run with canned output and no API key. For development only. */
 const DEMO = process.env.AGENT_OFFICE_DEMO === '1'
@@ -41,6 +42,14 @@ function createWindow(): void {
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
+  })
+
+  // The window only ever shows the app itself. A link that slips through without opening a new window goes
+  // to the browser too, and the app stays where it is.
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url === win?.webContents.getURL()) return
+    event.preventDefault()
+    if (/^https?:\/\//.test(url) && !process.env.ELECTRON_RENDERER_URL) void shell.openExternal(url)
   })
 
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -71,6 +80,30 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('office:delete-task', (_e, id: string) => orchestrator.deleteTask(id))
   ipcMain.handle('office:stop-task', (_e, id: string) => orchestrator.stopTask(String(id)))
+  ipcMain.handle('office:clear-finished', () => orchestrator.clearFinished())
+  // Only an installed copy looks for newer versions. Run from source, updates come from the repository.
+  const installed = app.isPackaged && !DEMO
+  const updates = new UpdateWatch(app.getVersion())
+  ipcMain.handle('office:app-info', () => ({ version: app.getVersion(), installed }))
+  ipcMain.handle('office:check-update', (_e, fresh?: boolean) =>
+    installed && orchestrator.snapshot().settings.checkUpdates !== false ? updates.check(!!fresh) : null
+  )
+  ipcMain.handle('office:export-office', async () => {
+    if (!existsSync(officeFile())) return null
+    const day = new Date().toISOString().slice(0, 10)
+    const options = {
+      title: 'Save a copy of your office',
+      defaultPath: join(app.getPath('documents'), `agent-office-${day}.json`),
+      filters: [{ name: 'Agent Office copy', extensions: ['json'] }]
+    }
+    const { canceled, filePath } = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
+    if (canceled || !filePath) return null
+    copyFileSync(officeFile(), filePath)
+    return filePath
+  })
+  ipcMain.handle('office:open-data-folder', async () => {
+    await shell.openPath(officeFolder())
+  })
   ipcMain.handle('office:retry-task', (_e, id: string) => orchestrator.retryTask(id))
   ipcMain.handle('office:follow-up-task', (_e, id: string, text: string) => orchestrator.followUpTask(id, String(text)))
   ipcMain.handle('office:decide-approval', (_e, id: string, approve: boolean, extras?: ApprovalExtras) =>

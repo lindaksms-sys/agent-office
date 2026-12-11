@@ -37,6 +37,12 @@ export default function App() {
     return window.office.onSnapshot(setSnap)
   }, [setSnap])
 
+  const news = useOffice((s) => s.news)
+  const setNews = useOffice((s) => s.setNews)
+  useEffect(() => {
+    void window.office.checkForUpdate().then(setNews)
+  }, [setNews])
+
   const pending = snap?.approvals.filter((a) => a.status === 'pending').length ?? 0
   const busy = snap?.agents.filter((a) => a.taskId).length ?? 0
   // Agents with nothing to do wait in the meeting room while something of theirs needs an OK.
@@ -107,6 +113,11 @@ export default function App() {
         )}
       </main>
       <section className="sidebar">
+        {news && (
+          <a className="news" href={news.url} target="_blank" rel="noreferrer" title="Opens the download page in your browser">
+            Version {news.version} of Agent Office is out. <strong>Get it</strong>
+          </a>
+        )}
         <nav className="tabs">
           <button className={tab === 'board' ? 'active' : ''} onClick={() => setTab('board')} title="The task board">
             Tasks

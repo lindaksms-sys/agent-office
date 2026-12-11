@@ -955,3 +955,51 @@ describe('Stopping a task', () => {
     expect(o.snapshot().tasks).toEqual([])
   })
 })
+
+describe('Clearing finished tasks', () => {
+  it('takes done tasks off the board and leaves everything else', async () => {
+    const { o, release } = setup({ requestApproval: false })
+    o.createTask({ title: 'Finished', brief: '', assignee: 'research', tags: [] })
+    release()
+    await flush()
+    o.createTask({ title: 'Nobody has this yet', brief: '', assignee: null, tags: [] })
+    expect(o.snapshot().tasks.map((t) => t.status).sort()).toEqual(['backlog', 'done'])
+
+    expect(o.clearFinished()).toBe(1)
+    expect(o.snapshot().tasks.map((t) => t.title)).toEqual(['Nobody has this yet'])
+    expect(o.clearFinished()).toBe(0)
+  })
+
+  it("keeps a task that's waiting for an OK, one that failed and one with a follow-up still owed", async () => {
+    const waiting = setup({ requestApproval: true })
+    waiting.o.createTask({ title: 'Post', brief: '', assignee: 'social', tags: [] })
+    waiting.release()
+    await flush()
+    expect(waiting.o.snapshot().tasks[0].status).toBe('awaiting-approval')
+    expect(waiting.o.clearFinished()).toBe(0)
+    expect(waiting.o.snapshot().approvals).toHaveLength(1)
+
+    const failed = setup({ fail: true })
+    failed.o.createTask({ title: 'Breaks', brief: '', assignee: 'research', tags: [] })
+    failed.release()
+    await flush()
+    expect(failed.o.clearFinished()).toBe(0)
+
+    const done = { id: 't1', title: 'Asked again', brief: '', assignee: 'research', tags: [], status: 'done', output: 'First', workedBy: 'research', createdAt: 1, updatedAt: 1, followUps: [{ ask: 'More', reply: '', askedAt: 2 }] } as unknown as Task
+    const owed = setup({ state: { tasks: [done] } })
+    expect(owed.o.clearFinished()).toBe(0)
+  })
+
+  it('leaves leads and decided approvals that came from a cleared task', async () => {
+    const { o, release } = setup({ requestApproval: true, leads: [{ name: 'Ada', company: 'Ada & Co', role: 'Founder', email: '', website: 'https://ada.example', source: 'https://ada.example/about', fit: 'Fits' }] })
+    o.createTask({ title: 'Find and post', brief: '', assignee: 'leadgen', tags: [] })
+    release()
+    await flush()
+    o.decideApproval(o.snapshot().approvals[0].id, false)
+    await flush()
+    expect(o.snapshot().tasks[0].status).toBe('done')
+    expect(o.clearFinished()).toBe(1)
+    expect(o.snapshot().leads).toHaveLength(1)
+    expect(o.snapshot().approvals).toHaveLength(1)
+  })
+})

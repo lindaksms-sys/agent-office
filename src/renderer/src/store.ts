@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AppSnapshot } from '@shared/types'
+import type { AppSnapshot, UpdateNews } from '@shared/types'
 
 export type CameraView = 'close' | 'overview' | 'board'
 
@@ -9,6 +9,9 @@ interface UiState {
   tab: 'board' | 'leads' | 'approvals' | 'memory' | 'routines' | 'settings'
   /** Ask the 3D camera to fly somewhere. The number changes every time so repeat asks still count. */
   cameraRequest: { view: CameraView; n: number } | null
+  /** A newer version of the app that's out, once that's known. */
+  news: UpdateNews | null
+  setNews(news: UpdateNews | null): void
   setSnap(snap: AppSnapshot): void
   select(id: string | null): void
   setTab(tab: UiState['tab']): void
@@ -21,6 +24,8 @@ export const useOffice = create<UiState>((set) => ({
   selectedAgent: null,
   tab: 'board',
   cameraRequest: null,
+  news: null,
+  setNews: (news) => set({ news }),
   setSnap: (snap) => set({ snap }),
   select: (selectedAgent) => set({ selectedAgent }),
   setTab: (tab) => set({ tab }),

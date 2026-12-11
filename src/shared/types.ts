@@ -217,6 +217,21 @@ export interface Settings {
   runsOn?: 'computer' | 'cloud'
   /** The most one task may spend on Anthropic's cloud, in US dollars at list prices. 0 for no cap. */
   cloudCap?: number
+  /** Whether the installed app may ask GitHub if a newer version is out. Missing means yes. */
+  checkUpdates?: boolean
+}
+
+/** A newer published version of the app, and the page to get it from. */
+export interface UpdateNews {
+  version: string
+  url: string
+}
+
+/** What the window may know about the app it's part of. */
+export interface AppInfo {
+  version: string
+  /** False when run from source, where updates come from the repository and nothing is checked. */
+  installed: boolean
 }
 
 /** The spending caps offered for a task on Anthropic's cloud, in US dollars. 0 is no cap. */
@@ -331,6 +346,14 @@ export interface OfficeApi {
   onSnapshot(cb: (snap: AppSnapshot) => void): () => void
   createTask(input: NewTaskInput): Promise<void>
   deleteTask(id: string): Promise<void>
+  /** Take every finished task off the board. Answers with how many went. */
+  clearFinished(): Promise<number>
+  appInfo(): Promise<AppInfo>
+  /** A newer version, if there is one. `fresh` asks again even when it was checked a moment ago. */
+  checkForUpdate(fresh?: boolean): Promise<UpdateNews | null>
+  /** Save a copy of the office (not keys or sign-ins) where the user chooses. Answers with the path, or null. */
+  exportOffice(): Promise<string | null>
+  openDataFolder(): Promise<void>
   /** Stop work that's under way. The task stays on the board with what was written so far. */
   stopTask(id: string): Promise<void>
   retryTask(id: string): Promise<void>

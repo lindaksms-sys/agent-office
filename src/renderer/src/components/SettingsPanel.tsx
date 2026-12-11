@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { CLOUD_CAPS, DEFAULT_CLOUD_CAP, DEFAULT_SEARCH_LIMIT, SEARCH_LIMITS, type Settings } from '@shared/types'
+import { useEffect, useState } from 'react'
+import { CLOUD_CAPS, DEFAULT_CLOUD_CAP, DEFAULT_SEARCH_LIMIT, SEARCH_LIMITS, type AppInfo, type Settings } from '@shared/types'
 import { useOffice } from '../store'
 import { Connections } from './Connections'
 
@@ -38,6 +38,89 @@ export function ApiKeyForm() {
       </button>
       {error && <p className="error">{error}</p>}
     </form>
+  )
+}
+
+/** Where the office is kept, and a way to take a copy of it. */
+function YourData() {
+  const [saved, setSaved] = useState('')
+  return (
+    <section>
+      <h3>Your data</h3>
+      <p className="muted small">
+        Your tasks, leads, approvals, memory notes, routines and settings are kept in one file on this computer. A copy
+        doesn't include your API key or your account sign-ins.
+      </p>
+      <div className="row">
+        <button onClick={async () => setSaved((await window.office.exportOffice()) ?? '')}>Save a copy</button>
+        <button className="ghost" onClick={() => window.office.openDataFolder()}>
+          Open the folder
+        </button>
+      </div>
+      {saved && <p className="muted small">Saved to {saved}</p>}
+    </section>
+  )
+}
+
+/** Which version this is, and whether a newer one is out. */
+function About({ checkUpdates, update }: { checkUpdates: boolean; update(patch: Partial<Settings>): void }) {
+  const news = useOffice((s) => s.news)
+  const setNews = useOffice((s) => s.setNews)
+  const [info, setInfo] = useState<AppInfo | null>(null)
+  const [looked, setLooked] = useState<'no' | 'looking' | 'yes'>('no')
+  useEffect(() => {
+    void window.office.appInfo().then(setInfo)
+  }, [])
+  if (!info) return null
+  const look = async () => {
+    setLooked('looking')
+    setNews(await window.office.checkForUpdate(true))
+    setLooked('yes')
+  }
+  return (
+    <section className="about">
+      <h3>About</h3>
+      <p>Agent Office {info.version}</p>
+      {info.installed ? (
+        <>
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={checkUpdates}
+              onChange={(e) => {
+                update({ checkUpdates: e.target.checked })
+                // Off: forget what was found. On: look straight away, so what's shown is true again.
+                if (e.target.checked) void look()
+                else {
+                  setNews(null)
+                  setLooked('no')
+                }
+              }}
+            />
+            <span>Tell me when a newer version is out</span>
+          </label>
+          <p className="muted small">
+            To find out, the app asks GitHub which version is the newest. Nothing about you or your office is sent.
+          </p>
+          {checkUpdates && (
+            <div className="row">
+              <button className="ghost" onClick={look} disabled={looked === 'looking'}>
+                {looked === 'looking' ? 'Looking…' : 'Look now'}
+              </button>
+              {news ? (
+                <a href={news.url} target="_blank" rel="noreferrer">
+                  Version {news.version} is out. Get it
+                </a>
+              ) : (
+                looked === 'yes' && <span className="muted small">You have the newest version.</span>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
+        <p className="muted small">You're running it from the source code, so new versions come from the repository.</p>
+      )}
+    </section>
   )
 }
 
@@ -169,6 +252,9 @@ export function SettingsPanel() {
           email to Pip. Even on autopilot, nothing gets posted or sent without your OK.
         </p>
       </section>
+
+      <YourData />
+      <About checkUpdates={settings.checkUpdates !== false} update={update} />
     </div>
   )
 }
