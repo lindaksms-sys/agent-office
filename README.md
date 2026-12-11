@@ -160,7 +160,7 @@ npm run dist:mac   # .dmg and .zip
 npm run dist:win   # .exe installer
 ```
 
-Pushing a tag like `v0.1.0` (the same number as `version` in `package.json`) builds both installers on GitHub Actions and attaches them to a draft release. Nothing is public until you publish that draft from the repository's Releases page.
+Pushing a tag like `v0.1.0` (the same number as `version` in `package.json`) builds the installers on GitHub Actions and, once all of them have been built and opened, puts them on one draft release. Nothing is public until you publish that draft from the repository's Releases page. If a build doesn't finish, start it again from the **Actions** tab: choose **Release**, **Run workflow** and type the tag. An earlier draft for the same tag is replaced, and a release that's already published is never changed.
 
 Every build made on GitHub is also tried out there: the Windows installer is run and the installed app opened, each Mac disk image is mounted on a Mac of its own kind (Apple silicon, Intel) and the app opened from it, and the build fails if the app doesn't start. The same happens on any pull request that touches how the app is built (the **Installers** workflow), without publishing anything, and those installers are kept with the run for two weeks.
 

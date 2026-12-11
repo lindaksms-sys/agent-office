@@ -3,14 +3,6 @@ description: >
   Builds the installer for the machine this runs on (Windows or macOS), installs or mounts it the way a
   person would, and opens the app to see that it starts.
 
-inputs:
-  publish:
-    description: '"always" to attach the installers to a draft release for this version, "never" to only build them.'
-    default: never
-  github-token:
-    description: Needed only when publishing.
-    default: ''
-
 runs:
   using: composite
   steps:
@@ -18,16 +10,17 @@ runs:
       with:
         node-version: 22
         cache: npm
-    - run: npm ci
+    # The download of Electron during the install is sometimes cut off part-way, so it gets a second go.
+    - run: npm ci || { echo "The install didn't finish. Trying once more."; npm ci; }
       shell: bash
     - run: npm run typecheck
       shell: bash
     - run: npm test
       shell: bash
-    - run: npm run dist -- --publish ${{ inputs.publish }}
+    # Publishing nothing from here: the Release workflow puts the finished installers on a release itself.
+    - run: npm run dist -- --publish never
       shell: bash
       env:
-        GH_TOKEN: ${{ inputs.github-token }}
         # The Mac build's ad-hoc signature needs no certificate or secret, and without it the app can't open.
         # electron-builder leaves signing out on pull requests unless told otherwise.
         CSC_FOR_PULL_REQUEST: true
