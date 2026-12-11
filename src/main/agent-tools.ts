@@ -1,7 +1,10 @@
 import { cleanDesign, DESIGN_BRIEF } from '@shared/design'
+import { deliveryTarget } from '@shared/delivery'
 import { cleanLead, leadsForAgent } from '@shared/leads'
+import { takesMedia } from '@shared/media'
 import { MEMORY_BRIEF, memoryNote } from '@shared/memory'
-import { DEFAULT_SEARCH_LIMIT, type AgentDefinition, type Settings, type TeamNote } from '@shared/types'
+import { findProject, findShot, hasShots, projectsNote, projectText } from '@shared/projects'
+import { DEFAULT_SEARCH_LIMIT, type AgentDefinition, type Project, type Settings, type TeamNote } from '@shared/types'
 import type { RunCallbacks } from './runner'
 
 /**
@@ -60,6 +63,36 @@ const APPROVAL_TOOL_WITH_PICTURE: ToolSpec = {
 
 const text = (description: string) => ({ type: 'string' as const, description })
 
+const SCREENSHOT_FIELD = text(
+  "The id of one of the user's project screenshots to post with it, as read_project lists them. Only for a LinkedIn or " +
+    'Facebook post, and only when the screenshot shows what the post is about. An empty string for none.'
+)
+
+/** The approval tool with one more field, a screenshot of one of the user's projects to go with a post. */
+function withScreenshot(tool: ToolSpec): ToolSpec {
+  return {
+    ...tool,
+    input_schema: {
+      ...tool.input_schema,
+      required: [...tool.input_schema.required, 'screenshot'],
+      properties: { ...tool.input_schema.properties, screenshot: SCREENSHOT_FIELD }
+    }
+  }
+}
+
+const READ_PROJECT_TOOL: ToolSpec = {
+  name: 'read_project',
+  description:
+    "Read everything the user has written about one of their projects: what it is, their brief, links and screenshots. " +
+    'Call it before writing anything about a project that you were only given the name of.',
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name'],
+    properties: { name: text('The project\'s name, as listed under projects.') }
+  }
+}
+
 const SAVE_LEAD_TOOL: ToolSpec = {
   name: 'save_lead',
   description:
@@ -109,8 +142,10 @@ const LIST_LEADS_TOOL: ToolSpec = {
 
 
 /** The tools this agent gets, besides web search. */
-export function toolSpecs(agent: AgentDefinition, canRemember: boolean): ToolSpec[] {
-  const specs: ToolSpec[] = [agent.designs ? APPROVAL_TOOL_WITH_PICTURE : APPROVAL_TOOL]
+export function toolSpecs(agent: AgentDefinition, canRemember: boolean, projects: readonly Project[] = []): ToolSpec[] {
+  const approval = agent.designs ? APPROVAL_TOOL_WITH_PICTURE : APPROVAL_TOOL
+  const specs: ToolSpec[] = [hasShots(projects) ? withScreenshot(approval) : approval]
+  if (projects.length > 0) specs.push(READ_PROJECT_TOOL)
   if (agent.leads) specs.push(LIST_LEADS_TOOL)
   if (agent.leads === 'write') specs.push(SAVE_LEAD_TOOL)
   if (canRemember) specs.push(REMEMBER_TOOL)
@@ -142,12 +177,15 @@ export function blogRulesNote(rules: string): string {
   )
 }
 
-/** Everything the agent is told before it reads the task. */
-export function systemFor(
-  agent: AgentDefinition,
-  settings: Pick<Settings, 'searchLimit'> & { blogRules?: string; notes?: TeamNote[] },
-  canRemember: boolean
-): string {
+/** What the office tells an agent about the user, besides its own job. */
+export type AgentContext = Pick<Settings, 'searchLimit'> & { blogRules?: string; notes?: TeamNote[]; projects?: Project[] }
+
+/**
+ * Everything the agent is told before it reads the task. `about` is the task's own words, so that any
+ * project it names can be given in full up front instead of the agent having to ask for it. `away` is for
+ * work on Anthropic's cloud, where asking the app may mean waiting until it's next opened.
+ */
+export function systemFor(agent: AgentDefinition, settings: AgentContext, canRemember: boolean, about = '', away = false): string {
   let system = agent.systemPrompt
   if (agent.designs) system += `\n\n${DESIGN_BRIEF}`
   // Telling the agent its budget lets it plan, so it doesn't run dry halfway through.
@@ -160,6 +198,10 @@ export function systemFor(
   if (canRemember) system += `\n\n${MEMORY_BRIEF}`
   const remembered = memoryNote(agent.id, settings.notes ?? [])
   if (remembered) system += `\n\n${remembered}`
+
+  const projects = settings.projects ?? []
+  const known = projectsNote(projects, about, hasShots(projects), away)
+  if (known) system += `\n\n${known}`
   return system
 }
 
@@ -169,6 +211,7 @@ export function toolStatus(name: string): { activity: 'thinking' | 'writing'; st
   if (name === 'save_lead') return { activity: 'writing', status: 'Adding a lead to the list' }
   if (name === 'remember') return { activity: 'thinking', status: 'Making a note for next time' }
   if (name === 'list_leads') return { activity: 'thinking', status: 'Checking the leads list' }
+  if (name === 'read_project') return { activity: 'thinking', status: 'Reading up on your project' }
   return null
 }
 
@@ -204,6 +247,19 @@ export function answerTool(agent: AgentDefinition, name: string, input: Record<s
             : 'The team already has that note, so nothing was added.'
     }
   }
+  if (name === 'read_project') {
+    const projects = cb.getProjects?.() ?? []
+    const asked = typeof input.name === 'string' ? input.name : ''
+    const project = findProject(asked, projects)
+    if (!project) {
+      const names = projects.map((p) => `"${p.name}"`).join(', ')
+      return {
+        isError: true,
+        content: names ? `There's no project called "${asked}". The user's projects are ${names}.` : "The user hasn't added any projects."
+      }
+    }
+    return { content: projectText(project, hasShots(projects)) }
+  }
   if (name !== 'request_approval') return { isError: true, content: `Unknown tool ${name}` }
   const fields = ['channel', 'destination', 'content', 'reason'] as const
   if (!fields.every((f) => typeof input[f] === 'string')) {
@@ -225,17 +281,45 @@ export function answerTool(agent: AgentDefinition, name: string, input: Record<s
     }
     design = checked.svg
   }
+  // A screenshot of one of the user's projects. It only goes on kinds of post that can carry an uploaded
+  // picture; on anything else the post is still queued and the agent is told the screenshot stayed off.
+  let screenshot: string | undefined
+  let left = ''
+  const shotId = typeof input.screenshot === 'string' ? input.screenshot.trim() : ''
+  if (shotId) {
+    const found = findShot(shotId, cb.getProjects?.() ?? [])
+    if (!found) {
+      return {
+        isError: true,
+        content: `Nothing was queued: no screenshot has the id "${shotId}". Use an id that read_project gave you, or an empty string for none.`
+      }
+    }
+    if (design) {
+      return {
+        isError: true,
+        content: 'Nothing was queued: a post can carry your picture or a screenshot, not both. Call request_approval again with one of them.'
+      }
+    }
+    const item = { channel: input.channel as string, destination: input.destination as string }
+    if (takesMedia(deliveryTarget(item))) screenshot = found.shot.id
+    else {
+      left =
+        " The screenshot wasn't attached, because the app can only put one on a LinkedIn or Facebook post. " +
+        'Say in your summary which screenshot you had in mind, so the user can add it themselves.'
+    }
+  }
   const id = cb.onApprovalRequest({
     channel: input.channel as string,
     destination: input.destination as string,
     content: input.content as string,
     reason: input.reason as string,
-    ...(design ? { design } : {})
+    ...(design ? { design } : {}),
+    ...(screenshot ? { screenshot } : {})
   })
   return {
     queued: true,
     content:
-      `Queued for the user's approval (id ${id})${design ? ', with your picture' : ''}. It has NOT been sent. ` +
-      "Mention in your summary that it's waiting for approval."
+      `Queued for the user's approval (id ${id})${design ? ', with your picture' : ''}${screenshot ? ', with the screenshot' : ''}. ` +
+      `It has NOT been sent.${left} Mention in your summary that it's waiting for approval.`
   }
 }

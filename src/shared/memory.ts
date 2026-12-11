@@ -23,6 +23,11 @@ const SECRETS: RegExp[] = [
   /\b(?:\d[ -]?){13,19}\b/
 ]
 
+/** True when the text has something in it that looks like a password, key or card number. */
+export function looksSecret(text: string): boolean {
+  return SECRETS.some((pattern) => pattern.test(text))
+}
+
 /** A note ready to keep, or a sentence saying why it can't be kept. */
 export function cleanNote(raw: unknown): string | { problem: string } {
   if (typeof raw !== 'string') return { problem: 'A note has to be a sentence.' }
@@ -31,7 +36,7 @@ export function cleanNote(raw: unknown): string | { problem: string } {
   if (text.length > NOTE_LIMIT) {
     return { problem: `Keep a note under ${NOTE_LIMIT} characters: one fact or rule in a sentence. Split anything longer into separate notes.` }
   }
-  if (SECRETS.some((pattern) => pattern.test(text))) {
+  if (looksSecret(text)) {
     return { problem: "That looks like a password, key or card number, which doesn't belong in a note." }
   }
   return text

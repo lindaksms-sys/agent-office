@@ -4,6 +4,7 @@ import { Approvals } from './components/Approvals'
 import { AgentPanel } from './components/AgentPanel'
 import { Leads } from './components/Leads'
 import { Memory } from './components/Memory'
+import { Projects } from './components/Projects'
 import { Routines } from './components/Routines'
 import { ApiKeyForm, SettingsPanel } from './components/SettingsPanel'
 import { TaskBoard } from './components/TaskBoard'
@@ -131,6 +132,9 @@ export default function App() {
           <button className={tab === 'memory' ? 'active' : ''} onClick={() => setTab('memory')}>
             Memory {suggested > 0 && <span className="badge">{suggested}</span>}
           </button>
+          <button className={tab === 'projects' ? 'active' : ''} onClick={() => setTab('projects')} title="What you've built, for the team to write about">
+            Projects
+          </button>
           <button className={tab === 'routines' ? 'active' : ''} onClick={() => setTab('routines')}>
             Routines
           </button>
@@ -153,6 +157,7 @@ export default function App() {
             {tab === 'leads' && <Leads />}
             {tab === 'approvals' && <Approvals />}
             {tab === 'memory' && <Memory />}
+            {tab === 'projects' && <Projects />}
             {tab === 'routines' && <Routines />}
             {tab === 'settings' && <SettingsPanel />}
           </Safely>

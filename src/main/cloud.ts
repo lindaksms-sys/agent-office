@@ -1,8 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { leadsForAgent } from '@shared/leads'
-import { taskAsOneMessage } from '@shared/tasks'
+import { taskAsOneMessage, taskWords } from '@shared/tasks'
 import type { AgentDefinition, Lead, Settings, Task, TeamNote } from '@shared/types'
-import { answerTool, systemFor, toolSpecs, toolStatus, type ToolSpec } from './agent-tools'
+import { answerTool, systemFor, toolSpecs, toolStatus, type AgentContext, type ToolSpec } from './agent-tools'
 import { DETACH, Detached } from './detach'
 import { friendlyError, READY_CHECK, READY_NOTE, runAgentTask, type RunCallbacks, type RunResult } from './runner'
 
@@ -228,7 +228,7 @@ async function ensureSetup(
   return work
 }
 
-type CloudSettings = Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'cloudCap'> & { blogRules?: string; notes?: TeamNote[] }
+type CloudSettings = Pick<Settings, 'model' | 'effort' | 'cloudCap'> & AgentContext
 
 const pause = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((done) => {
@@ -304,7 +304,7 @@ async function startSession(
   cb: RunCallbacks,
   hooks: NonNullable<RunCallbacks['cloud']>
 ): Promise<string> {
-  const tools = toolSpecs(agent, !!cb.onRemember)
+  const tools = toolSpecs(agent, !!cb.onRemember, settings.projects)
   const session = async () => {
     const { environmentId, agentId } = await ensureSetup(api, agent, settings.model, hooks)
     return api.createSession({
@@ -313,7 +313,7 @@ async function startSession(
       title: task.title.slice(0, 200) || 'Task',
       model: settings.model,
       effort: settings.effort,
-      system: `${systemFor(agent, settings, !!cb.onRemember)}\n\n${cloudNote(agent, tools, agent.leads ? cb.getLeads() : [])}`,
+      system: `${systemFor(agent, settings, !!cb.onRemember, taskWords(task), true)}\n\n${cloudNote(agent, tools, agent.leads ? cb.getLeads() : [])}`,
       tools,
       webSearch: !!agent.webSearch,
       capDollars: Math.max(0, Number(settings.cloudCap) || 0),

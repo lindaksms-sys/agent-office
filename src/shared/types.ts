@@ -267,6 +267,53 @@ export interface TeamNote {
   createdAt: number
 }
 
+/** A web address that goes with a project, such as a demo, a case study or a video. */
+export interface ProjectLink {
+  label: string
+  url: string
+}
+
+/** What the app knows about a screenshot kept with a project. The file itself is kept by the main process. */
+export interface ProjectShot {
+  /** Short and made by the app. Agents name a screenshot by it. */
+  id: string
+  /** The file's name when the user picked it. */
+  name: string
+  mime: 'image/jpeg' | 'image/png'
+  size: number
+  /** What it shows, in the user's words. Agents can't see the picture itself, so this is how they know. */
+  caption: string
+}
+
+/** Something the user has built, so the team can write and talk about it. See shared/projects.ts. */
+export interface Project {
+  id: string
+  name: string
+  /** One line on what it is. Every agent sees this, so it knows the project exists. */
+  summary: string
+  /** Everything worth knowing about it, in the user's words. An agent reads it when a task is about it. */
+  brief: string
+  links: ProjectLink[]
+  shots: ProjectShot[]
+  /**
+   * True when the user is happy for the businesses and people in it to be named in anything that goes out.
+   * False keeps them unnamed in public: agents describe them by what they do instead.
+   */
+  namePublicly: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+/** A project as the user types it. With an id it changes that project; without one it adds a new one. */
+export interface ProjectInput {
+  id?: string
+  name: string
+  summary: string
+  brief: string
+  links: ProjectLink[]
+  namePublicly: boolean
+}
+
 export const BLOG_RULES_LIMIT = 6000
 
 export const SEARCH_LIMITS = [5, 10, 20, 40] as const
@@ -329,6 +376,7 @@ export interface AppSnapshot {
   approvals: Approval[]
   leads: Lead[]
   notes: TeamNote[]
+  projects: Project[]
   connections: ConnectionStatus[]
   settings: Settings
 }
@@ -365,6 +413,17 @@ export interface OfficeApi {
   keepNote(id: string): Promise<void>
   /** Removes a note, kept or suggested. */
   forgetNote(id: string): Promise<void>
+  /** Adds a project, or changes one when `input.id` is given. Answers with its id, or why it couldn't be saved. */
+  saveProject(input: ProjectInput): Promise<{ ok: boolean; id?: string; error?: string }>
+  /** Removes a project and its screenshots. */
+  deleteProject(id: string): Promise<void>
+  /** Lets the user pick screenshots from their computer to keep with a project. Null when they closed the picker without choosing. */
+  addProjectShots(projectId: string): Promise<{ ok: boolean; error?: string } | null>
+  /** Changes what the user says a screenshot shows. */
+  captionProjectShot(projectId: string, shotId: string, caption: string): Promise<void>
+  removeProjectShot(projectId: string, shotId: string): Promise<void>
+  /** A screenshot as a data: address to show, or null when it's gone. */
+  projectShotPreview(projectId: string, shotId: string): Promise<string | null>
   decideApproval(id: string, approve: boolean, extras?: ApprovalExtras): Promise<void>
   /** Try again to send an approved item that failed to go out, optionally with a different picture. */
   retryDelivery(id: string, extras?: ApprovalExtras): Promise<void>
