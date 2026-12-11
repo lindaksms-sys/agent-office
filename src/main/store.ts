@@ -36,7 +36,8 @@ export const DEFAULT_SETTINGS: PersistedState['settings'] = {
   blogRules: '',
   memoryMode: 'ask',
   runsOn: 'computer',
-  cloudCap: DEFAULT_CLOUD_CAP
+  cloudCap: DEFAULT_CLOUD_CAP,
+  checkUpdates: true
 }
 
 function dataDir(): string {
@@ -46,6 +47,10 @@ function dataDir(): string {
 }
 
 const stateFile = () => join(dataDir(), 'office.json')
+/** Where the office is saved, for making a copy of it. */
+export const officeFile = (): string => stateFile()
+/** The folder everything the app keeps lives in. */
+export const officeFolder = (): string => dataDir()
 /** The office as it stood a little while ago, kept in case the main file is ever damaged. */
 const backupFile = () => join(dataDir(), 'office.backup.json')
 const keyFile = () => join(dataDir(), 'anthropic-key.bin')

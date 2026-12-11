@@ -238,3 +238,8 @@ button.link { background: none; border: 0; padding: 0; color: #7fb2ff; text-deco
 .scene-trouble p { max-width: 460px; margin: 0; line-height: 1.5; }
 .trouble { padding: 16px; }
 .current-task button { margin-top: 8px; }
+.news { display: block; padding: 9px 14px; background: color-mix(in srgb, var(--accent) 18%, var(--panel)); color: var(--text); font-size: 13px; text-decoration: none; border-bottom: 1px solid var(--line); }
+.news strong { color: var(--accent); text-decoration: underline; }
+button.tiny { padding: 2px 8px; font-size: 11px; margin-left: 8px; text-transform: none; letter-spacing: 0; }
+.clear-sure { margin-left: 8px; font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--text); }
+.about p { margin: 0 0 8px; }

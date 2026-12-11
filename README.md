@@ -2,7 +2,7 @@
 
 An open-source desktop app for Windows and Mac where a team of AI agents works in a 3D office with glass walls, cubicles and a meeting room. Give them tasks on the board and watch them walk to their desks, research, write and report back. When there's nothing to do, they head to the break room for a coffee.
 
-Every agent runs on [Claude](https://www.anthropic.com/claude) using your own Anthropic API key. Nothing gets posted, sent or published without your OK.
+Every agent runs on [Claude](https://www.anthropic.com/claude) using your own Anthropic API key. Nothing gets posted, sent or published without your OK. The app has no servers of its own and collects nothing about you: see [Privacy](PRIVACY.md).
 
 ![Agent Office](docs/screenshot.png)
 
@@ -21,7 +21,7 @@ Every agent runs on [Claude](https://www.anthropic.com/claude) using your own An
 - **A live 3D office.** Agents sit in their cubicles when they're working and relax in the glass-walled break room when they're not. They only ever come and go through doors: each cubicle has a glass gate that swings open for its owner and the break room has sliding doors that open as anyone walks up.
 - **See them typing.** Click an agent and press **Zoom in** (or scroll to zoom) to watch over their shoulder: hands on the keyboard, keys lighting up and text filling the screen while they write. The camera follows the agent you've picked, and **Whole office** takes you back out.
 - **Click any agent** to see what they're doing right now: their current task, live output as it's written, and a log of what they've done.
-- **Task board.** Add a task, give it a brief and either assign it to someone or leave it for autopilot. **Stop** on a task that's under way stops the work and keeps what's been written so far.
+- **Task board.** Add a task, give it a brief and either assign it to someone or leave it for autopilot. **Stop** on a task that's under way stops the work and keeps what's been written so far. **Clear finished** takes done tasks off the board.
 - **Meeting room board.** The big screen in the meeting room shows the same task board, live. Press **Meeting room board** or click the screen to walk the camera over to it.
 - **Waiting for your OK.** An agent with something in Approvals goes to the meeting room and takes a chair at the table. While you haven't decided, they get restless: every so often they get up, pace the passage outside and come back in. Approve it or turn it down and they head off for a coffee. Clicking the meeting table opens Approvals.
 - **Follow-ups.** When an agent has finished, reply to their work from their panel or from the task card: ask for changes, more detail or a next step. It goes back to the same agent, who sees the brief, what they wrote and every earlier follow-up.
@@ -150,6 +150,12 @@ Pushing a tag like `v0.1.0` (the same number as `version` in `package.json`) als
 Tasks, approvals, leads, memory notes, routines and settings are saved in one file called `office.json` in the app's data folder (`%APPDATA%\agent-office` on Windows, `~/Library/Application Support/agent-office` on macOS). The app also keeps `office.backup.json` beside it: the office as it stood when you last opened the app, refreshed every ten minutes while it's open.
 
 If `office.json` ever can't be read, for example after a power cut in the middle of a save, the app doesn't write over it. It moves it aside as `office.damaged-` and the date, opens from the earlier copy and tells you what happened. Only one copy of the app runs at a time: opening it again brings the first window to the front.
+
+**Settings**, **Your data** has **Save a copy**, which saves the office (not your API key or sign-ins) wherever you choose, and **Open the folder**.
+
+### New versions
+
+An installed copy asks GitHub which version is the newest and shows a line at the top when there's one to get. It doesn't download or install anything by itself: the line opens the download page. You can switch the check off in **Settings**, **About**. A copy run from the source code doesn't check, because its updates come from the repository.
 
 ## How it works
 

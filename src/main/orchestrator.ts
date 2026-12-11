@@ -249,6 +249,22 @@ export class Orchestrator {
   }
 
   /**
+   * Takes every finished task off the board in one go. Work that's waiting, under way, failed or still
+   * owed a follow-up stays, and so does everything in Approvals, Leads and Memory that came from it.
+   */
+  clearFinished(): number {
+    const going = (t: Task) => t.status !== 'done' || !!pendingFollowUp(t) || this.running.has(t.id)
+    const before = this.tasks.length
+    this.tasks = this.tasks.filter(going)
+    const cleared = before - this.tasks.length
+    if (cleared > 0) {
+      this.persist()
+      this.emit(true)
+    }
+    return cleared
+  }
+
+  /**
    * Stops work that's under way and leaves the task on the board, with what was written so far. Work on
    * Anthropic's cloud is told to stop there too.
    */
@@ -472,6 +488,7 @@ export class Orchestrator {
     this.settings.blogRules = String(this.settings.blogRules ?? '').slice(0, BLOG_RULES_LIMIT)
     this.settings.memoryMode = this.settings.memoryMode === 'keep' ? 'keep' : 'ask'
     this.settings.runsOn = this.settings.runsOn === 'cloud' ? 'cloud' : 'computer'
+    this.settings.checkUpdates = this.settings.checkUpdates !== false
     const cap = Number(this.settings.cloudCap)
     this.settings.cloudCap = (CLOUD_CAPS as readonly number[]).includes(cap) ? cap : DEFAULT_CLOUD_CAP
     // Moving the team starts every routine's clock afresh, so nothing runs in both places for the same time.
