@@ -1,8 +1,8 @@
 name: Release
 
 # Push a tag like v0.1.0 (the same number as "version" in package.json) to build the installers for
-# macOS and Windows and put them on a draft release. Nothing is public until the draft is published
-# from the repository's Releases page.
+# macOS and Windows, check that each one installs and starts, and put them on a draft release. Nothing is
+# public until the draft is published from the repository's Releases page.
 on:
   push:
     tags: ['v*']
@@ -19,19 +19,13 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/build-installers
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run dist -- --publish always
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_IDENTITY_AUTO_DISCOVERY: false
+          publish: always
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       # A copy on the workflow run too, in case the upload to the release didn't go through.
       - uses: actions/upload-artifact@v4
         with:

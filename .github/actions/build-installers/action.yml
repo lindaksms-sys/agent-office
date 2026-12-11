@@ -1,0 +1,81 @@
+name: Build and check the installers
+description: >
+  Builds the installer for the machine this runs on (Windows or macOS), installs or mounts it the way a
+  person would, and opens the app to see that it starts.
+
+inputs:
+  publish:
+    description: '"always" to attach the installers to a draft release for this version, "never" to only build them.'
+    default: never
+  github-token:
+    description: Needed only when publishing.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+    - run: npm ci
+      shell: bash
+    - run: npm run typecheck
+      shell: bash
+    - run: npm test
+      shell: bash
+    - run: npm run dist -- --publish ${{ inputs.publish }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+
+    # Windows: run the installer the way a double-click would (without its questions), then open what it installed.
+    - name: Install it and open the app (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $setup = Get-ChildItem dist -Filter "Agent-Office-Setup-*.exe" | Select-Object -First 1
+        if (-not $setup) { throw "No installer was built." }
+        Write-Host "Installer: $($setup.Name), $([math]::Round($setup.Length / 1MB)) MB"
+        $install = Start-Process -FilePath $setup.FullName -ArgumentList "/S" -PassThru
+        if (-not $install.WaitForExit(300000)) { $install.Kill(); throw "The installer didn't finish in five minutes." }
+        $places = @("$env:LOCALAPPDATA\Programs", "$env:ProgramFiles\Agent Office", "$env:ProgramFiles\agent-office") | Where-Object { Test-Path $_ }
+        $exe = Get-ChildItem $places -Recurse -Filter "Agent Office.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $exe) { throw "The installer ran but Agent Office.exe wasn't found afterwards." }
+        Write-Host "Installed to $($exe.DirectoryName)"
+        $env:AGENT_OFFICE_SMOKE = Join-Path $env:RUNNER_TEMP "start-up-check.json"
+        $app = Start-Process -FilePath $exe.FullName -PassThru
+        if (-not $app.WaitForExit(180000)) { $app.Kill(); throw "The app didn't finish its start-up check in three minutes." }
+        if (-not (Test-Path $env:AGENT_OFFICE_SMOKE)) { throw "The app closed without reporting on its start-up check." }
+        Get-Content $env:AGENT_OFFICE_SMOKE
+        $report = Get-Content $env:AGENT_OFFICE_SMOKE -Raw | ConvertFrom-Json
+        if (-not $report.ok) { throw "The installed app didn't start properly: $($report.why)" }
+        if (-not $report.installed) { throw "The app that started wasn't the installed one." }
+
+    # macOS: check each build's signature, then open the Apple silicon one from its disk image and the Intel one from its folder.
+    - name: Mount it and open the app (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        set -euo pipefail
+        ls -lh dist/*.dmg dist/*.zip
+        check() {
+          local app="$1" report="$2"
+          echo "--- $app"
+          codesign --verify --deep --strict "$app"
+          codesign -dv "$app" 2>&1 | grep -E "^(Identifier|Format|Signature|TeamIdentifier|CodeDirectory)" || true
+          rm -f "$report"
+          AGENT_OFFICE_SMOKE="$report" "$app/Contents/MacOS/Agent Office" &
+          local pid=$!
+          for _ in $(seq 1 180); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid"; echo "The app didn't finish its start-up check in three minutes."; exit 1; fi
+          test -f "$report" || { echo "The app closed without reporting on its start-up check."; exit 1; }
+          cat "$report"; echo
+          grep -q '"ok": true' "$report" || { echo "The app didn't start properly."; exit 1; }
+        }
+        dmg=$(ls dist/*-arm64.dmg | head -1)
+        hdiutil attach "$dmg" -nobrowse -mountpoint /Volumes/agent-office-check >/dev/null
+        check "/Volumes/agent-office-check/Agent Office.app" "$RUNNER_TEMP/start-up-check-arm64.json"
+        hdiutil detach /Volumes/agent-office-check >/dev/null || true
+        # The Intel build runs here through Rosetta, Apple's translator, which these machines have.
+        check "dist/mac/Agent Office.app" "$RUNNER_TEMP/start-up-check-x64.json"

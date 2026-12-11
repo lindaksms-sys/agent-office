@@ -1,0 +1,45 @@
+name: Installers
+
+# Builds the Windows and Mac installers without publishing anything, installs or mounts each one and opens
+# the app to see that it starts. Runs on pull requests that touch how the app is built or started, and by
+# hand from the Actions tab. The installers are kept with the run for two weeks so they can be tried.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - package.json
+      - package-lock.json
+      - build/**
+      - electron.vite.config.mts
+      - src/main/index.ts
+      - src/main/smoke.ts
+      - .github/actions/build-installers/**
+      - .github/workflows/installers.yml
+      - .github/workflows/release.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/build-installers
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-office-${{ matrix.os }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            dist/*.dmg
+            dist/*.exe

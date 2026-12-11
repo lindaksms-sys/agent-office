@@ -115,7 +115,24 @@ Things to know:
 - A run that Anthropic couldn't start shows the reason on the routine.
 - The office keeps up to 20 routines.
 
-## Getting started
+## Install
+
+Download the installer for your computer from the [Releases page](https://github.com/lindaksms-sys/agent-office/releases):
+
+| Your computer | File to download |
+| --- | --- |
+| Windows 10 or 11 | `Agent-Office-Setup-` and the version number, ending `.exe` |
+| Mac with Apple silicon (M1 or later) | ending `-mac-arm64.dmg` |
+| Mac with an Intel chip | ending `-mac-x64.dmg` |
+
+The installers aren't signed with a paid developer certificate yet, so Windows and macOS ask you to confirm the first time:
+
+- **Windows.** Open the `.exe`. If a blue box says "Windows protected your PC", choose **More info**, then **Run anyway**.
+- **Mac.** Open the `.dmg` and drag Agent Office into Applications, then open it. macOS will say it can't check the app. Open **System Settings**, **Privacy & Security**, scroll down to the line about Agent Office and choose **Open Anyway**. You only do this once.
+
+The first time it opens, paste your Anthropic API key from [console.anthropic.com](https://console.anthropic.com). To update later, download the newer installer and run it over the top. Your office is kept.
+
+## Run it from the source code
 
 You'll need [Node.js](https://nodejs.org) 22 or later and an Anthropic API key from [console.anthropic.com](https://console.anthropic.com).
 
@@ -143,7 +160,11 @@ npm run dist:mac   # .dmg and .zip
 npm run dist:win   # .exe installer
 ```
 
-Pushing a tag like `v0.1.0` (the same number as `version` in `package.json`) also builds both installers on GitHub Actions and attaches them to a draft release. Nothing is public until you publish that draft from the repository's Releases page. The builds aren't code signed yet, so macOS and Windows will show a warning the first time you open them.
+Pushing a tag like `v0.1.0` (the same number as `version` in `package.json`) builds both installers on GitHub Actions and attaches them to a draft release. Nothing is public until you publish that draft from the repository's Releases page.
+
+Every build made on GitHub is also tried out there: the Windows installer is run and the installed app opened, the Mac disk image is mounted and the app opened from it, and the build fails if the app doesn't start. The same happens on any pull request that touches how the app is built (the **Installers** workflow), without publishing anything, and those installers are kept with the run for two weeks.
+
+The Mac build carries an ad-hoc signature, which is what lets it open at all on Apple silicon. It isn't a Developer ID signature and the app isn't notarised, and the Windows installer isn't signed, which is why both systems ask for confirmation.
 
 ### Where your office is kept
 
