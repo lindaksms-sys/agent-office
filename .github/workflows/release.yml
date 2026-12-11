@@ -1,37 +1,114 @@
 name: Release
 
 # Push a tag like v0.1.0 (the same number as "version" in package.json) to build the installers for
-# macOS and Windows, check that each one installs and starts, and put them on a draft release. Nothing is
-# public until the draft is published from the repository's Releases page.
+# macOS and Windows, check that each one installs and starts, and put them on one draft release. Nothing
+# is public until the draft is published from the repository's Releases page.
+#
+# It can also be started by hand from the Actions tab for a tag that already exists, which is how to try
+# again when a build didn't finish.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag to build, such as v0.1.0. It must already exist.
+        required: true
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   build:
     strategy:
       fail-fast: false
-      # One at a time, so the two builds add to the same draft release and don't each start their own.
-      max-parallel: 1
       matrix:
         # macos-latest is Apple silicon. macos-15-intel is the Intel one, which GitHub offers until late 2027.
-        os: [macos-latest, macos-15-intel, windows-latest]
+        os: [windows-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/build-installers
         with:
-          publish: always
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      # A copy on the workflow run too, in case the upload to the release didn't go through.
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+      - name: Check the tag matches the version
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "$version" ]; then
+            echo "The tag is $TAG but package.json says $version. They have to match."
+            exit 1
+          fi
+      # Only builds and checks. The installers are put on the release by the job below, once all three are ready.
+      - uses: ./.github/actions/build-installers
       - uses: actions/upload-artifact@v4
         with:
           name: agent-office-${{ matrix.os }}
+          if-no-files-found: error
           path: |
             dist/*.dmg
-            dist/*.zip
             dist/*.exe
+
+  # One job makes the release, after every installer has been built and opened, so there's one draft with
+  # all of them on it or none at all.
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          pattern: agent-office-*
+          merge-multiple: true
+      - name: Put the installers on one draft release
+        run: |
+          set -euo pipefail
+          ls -l installers
+          files=(installers/*.exe installers/*-mac-arm64.dmg installers/*-mac-x64.dmg)
+          for file in "${files[@]}"; do
+            test -f "$file" || { echo "Missing an installer: $file"; exit 1; }
+          done
+          if [ "${#files[@]}" -ne 3 ]; then
+            echo "Expected one installer for Windows and one for each kind of Mac, found ${#files[@]}."
+            exit 1
+          fi
+
+          gh api "repos/$GH_REPO/releases?per_page=100" > releases.json
+          published=$(jq --arg tag "$TAG" '[.[] | select(.tag_name == $tag and (.draft | not))] | length' releases.json)
+          if [ "$published" -ne 0 ]; then
+            echo "$TAG is already published. A published release is never changed here: use a new version number."
+            exit 1
+          fi
+          # Drafts left by an earlier try for this tag would only be half of the story. They're replaced.
+          for id in $(jq --arg tag "$TAG" '.[] | select(.tag_name == $tag and .draft) | .id' releases.json); do
+            echo "Removing an earlier draft for $TAG ($id)"
+            gh api -X DELETE "repos/$GH_REPO/releases/$id"
+          done
+
+          version="${TAG#v}"
+          {
+            echo "Download the file for your computer:"
+            echo
+            echo "- **Windows 10 or 11:** \`Agent-Office-Setup-$version.exe\`"
+            echo "- **Mac with Apple silicon (M1 or later):** \`Agent-Office-$version-mac-arm64.dmg\`"
+            echo "- **Mac with an Intel chip:** \`Agent-Office-$version-mac-x64.dmg\`"
+            echo
+            echo "The installers aren't signed with a paid developer certificate yet, so Windows and macOS ask you to confirm the first time. [How to install](https://github.com/$GH_REPO#install) shows what to click."
+          } > notes.md
+
+          gh release create "$TAG" "${files[@]}" --draft --verify-tag --title "Agent Office $version" --notes-file notes.md
+          gh api "repos/$GH_REPO/releases?per_page=100" \
+            | jq --arg tag "$TAG" '.[] | select(.tag_name == $tag) | {name, draft, files: [.assets[] | {name, size}]}'
