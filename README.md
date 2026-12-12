@@ -79,6 +79,7 @@ Open the **Projects** tab to tell your team about things you've built, so they c
 - Each project has an **OK to name the businesses and people in public posts** box. Left unticked, agents describe them by what they do, like "a hair salon", in anything that goes out.
 
 - If your n8n is connected (Settings, Connected accounts), you can tick the n8n workflows that make up a project. Agents can then read which apps each one uses and how many times it has run. They only ever read from n8n: never your saved logins, never what a run carried and never anything that changes a workflow. See [Connect your n8n](docs/connect-n8n.md).
+- If your GitHub is connected, you can tick the repos with a project's code. Agents can read their README, list of files and recent changes to write accurately about what you've built. The token is read-only and limited to repos you choose, and agents never quote a private repo's code in anything that goes out. See [Connect your GitHub](docs/connect-github.md).
 
 ![The Projects tab with a project open](docs/projects.png)
 

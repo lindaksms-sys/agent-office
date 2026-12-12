@@ -8,7 +8,17 @@ import { deliveryTarget } from '@shared/delivery'
 import { LEAD_STATUSES, leadsCsv } from '@shared/leads'
 import { mediaEndings, takesMedia, takesVideo } from '@shared/media'
 import type { ApprovalExtras, ConnectionId, LeadStatus, NewRoutineInput, NewTaskInput, ProjectInput, ProjectShot, Settings, WebsiteDetails } from '@shared/types'
-import { chooseAccount, connectAccount, connectN8nAccount, connectWebsiteAccount, disconnect, n8nWorkflows, reconnectAccount } from './connections'
+import {
+  chooseAccount,
+  connectAccount,
+  connectGithubAccount,
+  connectN8nAccount,
+  connectWebsiteAccount,
+  disconnect,
+  githubRepos,
+  n8nWorkflows,
+  reconnectAccount
+} from './connections'
 import { setHost } from './host'
 import { electronHost } from './hosts/electron'
 import { deleteMedia, isJpeg, isPng, previewMedia, storeDesign, storeMedia } from './media'
@@ -282,6 +292,15 @@ app.whenReady().then(async () => {
       return { ok: true, workflows: workflows.map((w) => ({ id: w.id, name: w.name, active: w.active })) }
     } catch (err) {
       return { ok: false, workflows: [], error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  ipcMain.handle('office:connect-github', (_e, token: unknown) => signIn(() => connectGithubAccount(String(token ?? ''))))
+  ipcMain.handle('office:github-repos', async () => {
+    try {
+      const repos = (await githubRepos()) ?? []
+      return { ok: true, repos: repos.map((r) => ({ id: r.fullName, description: r.description, private: r.private })) }
+    } catch (err) {
+      return { ok: false, repos: [], error: err instanceof Error ? err.message : String(err) }
     }
   })
   ipcMain.handle('office:connect-website', (_e, details: WebsiteDetails) =>

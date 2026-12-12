@@ -156,9 +156,10 @@ export function planFor(
   timezone: string
 ): RoutinePlan {
   const projects = office.projects ?? []
-  const n8n = !!office.connections?.some((c) => c.id === 'n8n' && c.connected)
-  const tools = toolSpecs(agent, true, projects, n8n)
-  const settings = { ...office.settings, notes: notesFor(agent.id, office.notes), projects, n8n }
+  const on = (id: string) => !!office.connections?.some((c) => c.id === id && c.connected)
+  const reads = { n8n: on('n8n'), github: on('github') }
+  const tools = toolSpecs(agent, true, projects, reads)
+  const settings = { ...office.settings, notes: notesFor(agent.id, office.notes), projects, ...reads }
   return {
     name: routineAgentName(routine),
     description: `${agent.name} (${agent.role}): ${describeWhen(routine.when)}.`,

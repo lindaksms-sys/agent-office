@@ -73,6 +73,7 @@ describe('cleanProject', () => {
       brief: 'Line one\n\nLine two',
       links: [{ label: 'example.com', url: 'https://example.com/a' }],
       workflows: [],
+      repos: [],
       namePublicly: false
     })
   })
