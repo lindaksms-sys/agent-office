@@ -51,9 +51,13 @@ jobs:
         with:
           name: agent-office-${{ matrix.os }}
           if-no-files-found: error
+          # latest.yml and the blockmap are what an installed Windows copy reads to update itself. Only the
+          # Windows build makes them, so on a Mac these two lines match nothing.
           path: |
             dist/*.dmg
             dist/*.exe
+            dist/latest.yml
+            dist/*.exe.blockmap
 
   # One job makes the release, after every installer has been built and opened, so there's one draft with
   # all of them on it or none at all.
@@ -109,6 +113,13 @@ jobs:
             echo "The installers aren't signed with a paid developer certificate yet, so Windows and macOS ask you to confirm the first time. [How to install](https://github.com/$GH_REPO#install) shows what to click."
           } > notes.md
 
-          gh release create "$TAG" "${files[@]}" --draft --verify-tag --title "Agent Office $version" --notes-file notes.md
+          # What an installed Windows copy reads to update itself, once this release is published.
+          updates=(installers/latest.yml installers/*.exe.blockmap)
+          for file in "${updates[@]}"; do
+            test -f "$file" || { echo "Missing a file Windows updates need: $file"; exit 1; }
+          done
+          grep -q "^version: $version\$" installers/latest.yml || { echo "latest.yml isn't for $version"; cat installers/latest.yml; exit 1; }
+
+          gh release create "$TAG" "${files[@]}" "${updates[@]}" --draft --verify-tag --title "Agent Office $version" --notes-file notes.md
           gh api "repos/$GH_REPO/releases?per_page=100" \
             | jq --arg tag "$TAG" '.[] | select(.tag_name == $tag) | {name, draft, files: [.assets[] | {name, size}]}'

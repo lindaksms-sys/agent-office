@@ -42,6 +42,7 @@ export default function App() {
   const setNews = useOffice((s) => s.setNews)
   useEffect(() => {
     void window.office.checkForUpdate().then(setNews)
+    return window.office.onUpdateNews(setNews)
   }, [setNews])
 
   const pending = snap?.approvals.filter((a) => a.status === 'pending').length ?? 0
@@ -114,10 +115,18 @@ export default function App() {
         )}
       </main>
       <section className="sidebar">
-        {news && (
-          <a className="news" href={news.url} target="_blank" rel="noreferrer" title="Opens the download page in your browser">
-            Version {news.version} of Agent Office is out. <strong>Get it</strong>
-          </a>
+        {news?.stage === 'ready' ? (
+          <button className="news" onClick={() => void window.office.restartToUpdate()} title="Closes the app, puts the new version in place and opens it again">
+            Version {news.version} of Agent Office is ready. <strong>Restart to update</strong>
+          </button>
+        ) : news?.stage === 'downloading' ? (
+          <div className="news">Version {news.version} of Agent Office is downloading in the background.</div>
+        ) : (
+          news && (
+            <a className="news" href={news.url} target="_blank" rel="noreferrer" title="Opens the download page in your browser">
+              Version {news.version} of Agent Office is out. <strong>Get it</strong>
+            </a>
+          )
         )}
         <nav className="tabs">
           <button className={tab === 'board' ? 'active' : ''} onClick={() => setTab('board')} title="The task board">

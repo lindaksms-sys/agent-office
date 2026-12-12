@@ -1,6 +1,6 @@
 {
   "name": "agent-office",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "An open-source 3D office where AI agents powered by Claude do real work",
   "license": "MIT",
   "author": "Agent Office contributors",
@@ -16,7 +16,8 @@
     "dist:win": "electron-vite build && electron-builder --win"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.18.0"
+    "@anthropic-ai/sdk": "^1.18.0",
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
     "@react-three/drei": "^10.7.9",
