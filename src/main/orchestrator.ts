@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { matchAgentForTags } from '@shared/agents'
 import { blogNotes } from '@shared/blog'
 import { isPictureLink } from '@shared/delivery'
+import { cleanEdit, type EditLesson } from '@shared/edits'
 import { sameLead } from '@shared/leads'
 import { cleanNote, NOTES_MAX, notesFor, sameNote } from '@shared/memory'
 import { documentText, findFolder, FOLDER_LIMITS, folderLabels, folderName, isDriveRoot, listingText, type FolderEntry } from '@shared/folders'
@@ -17,6 +18,7 @@ import type {
   Approval,
   ApprovalMedia,
   ConnectionStatus,
+  EditedPiece,
   Lead,
   LeadStatus,
   NewRoutineInput,
@@ -82,7 +84,7 @@ export interface OrchestratorDeps {
     apiKey: string,
     agent: AgentDefinition,
     task: Task,
-    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules' | 'runsOn' | 'cloudCap'> & { notes?: TeamNote[]; projects?: Project[]; n8n?: boolean; github?: boolean; folders?: SharedFolder[] },
+    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules' | 'runsOn' | 'cloudCap'> & { notes?: TeamNote[]; projects?: Project[]; n8n?: boolean; github?: boolean; folders?: SharedFolder[]; edits?: EditedPiece[] },
     cb: RunCallbacks,
     signal: AbortSignal
   ): Promise<RunResult>
@@ -121,6 +123,11 @@ export interface OrchestratorDeps {
   cloudSchedules?: boolean
   /** Called after anything is saved, so whatever mirrors the office elsewhere can catch up. */
   onSaved?(): void
+  /**
+   * Looks at what the user changed in an agent's words for a preference worth remembering.
+   * Resolves with nothing when there isn't one. Left out, edits are never learnt from.
+   */
+  learnFromEdit?(apiKey: string, channel: string, original: string, edited: string): Promise<EditLesson | null>
 }
 
 const LOG_LIMIT = 40
@@ -380,6 +387,7 @@ export class Orchestrator {
     this.persist()
     this.emit(true)
     if (approve && this.deps.canDeliver?.(approval)) void this.send(id)
+    if (approve) this.learn(id)
   }
 
   /** Has another go at sending an approved item that didn't go out. */
@@ -390,6 +398,84 @@ export class Orchestrator {
     if (picture.imageUrl) this.approvals = this.approvals.map((a) => (a.id === id ? { ...a, ...picture } : a))
     // If the account has gone or its sign-in has run out, sending says so.
     void this.send(id)
+    // Changed after it failed, so there may be something new to learn from.
+    this.learn(id)
+  }
+
+  /**
+   * Changes the words of an item that hasn't gone out yet: one waiting for the user's OK, or an approved one
+   * that failed to send. The agent's own words are kept so `null` can put them back.
+   */
+  editApproval(id: string, raw: unknown): { ok: true } | { problem: string } {
+    const approval = this.approvals.find((a) => a.id === id)
+    const open = approval && (approval.status === 'pending' || (approval.status === 'approved' && approval.delivery?.state === 'failed'))
+    if (!approval || !open) return { problem: 'This has already gone out or been turned down, so it can no longer be changed.' }
+    const original = approval.original ?? approval.content
+    let content: string
+    if (raw === null) {
+      content = original
+    } else {
+      const clean = cleanEdit(raw)
+      if (typeof clean !== 'string') return clean
+      content = clean
+    }
+    if (content === approval.content) return { ok: true }
+    const changed: Approval = { ...approval, content }
+    // Back to the agent's own words means there's nothing of the user's to keep track of.
+    if (content === original) {
+      delete changed.original
+    } else {
+      changed.original = original
+    }
+    delete changed.learned
+    this.approvals = this.approvals.map((a) => (a.id === id ? changed : a))
+    this.setAgent(
+      approval.agentId,
+      {},
+      raw === null ? `You put back the ${approval.channel.toLowerCase()} as it was` : `You edited the ${approval.channel.toLowerCase()}`
+    )
+    this.persist()
+    this.emit(true)
+    return { ok: true }
+  }
+
+  /** What the user changed in a task's approvals, for the agent to see when it picks the task up again. */
+  private editsFor(taskId: string): EditedPiece[] {
+    return this.approvals
+      .filter((a) => a.taskId === taskId && a.status !== 'rejected' && a.original !== undefined && a.original !== a.content)
+      .map((a) => ({ channel: a.channel, destination: a.destination, original: a.original as string, content: a.content }))
+  }
+
+  /**
+   * Once an edited item is approved, asks quietly whether the user's changes show a preference the team should
+   * remember. Anything found is suggested as a note from the agent who wrote it, so it goes through the user's
+   * usual OK. Nothing here can stop or hold up the item going out.
+   */
+  private learn(id: string): void {
+    const approval = this.approvals.find((a) => a.id === id)
+    if (!approval || approval.status !== 'approved' || approval.learned || approval.original === undefined) return
+    const apiKey = this.deps.getApiKey()
+    if (!apiKey || !this.deps.learnFromEdit) return
+    this.approvals = this.approvals.map((a) => (a.id === id ? { ...a, learned: true } : a))
+    this.persist()
+    const { agentId, channel, original, content, taskId } = approval
+    void this.deps
+      .learnFromEdit(apiKey, channel, original, content)
+      .then((lesson) => {
+        if (!lesson) return
+        const result = this.addNote(lesson.note, lesson.about === 'me' ? agentId : 'everyone', agentId, taskId)
+        if ('outcome' in result && result.outcome !== 'known') {
+          this.setAgent(
+            agentId,
+            {},
+            result.outcome === 'suggested'
+              ? 'Suggested a note for Memory from the changes you made'
+              : 'Noted in Memory what you changed'
+          )
+          this.emit(true)
+        }
+      })
+      .catch(() => {})
   }
 
   /**
@@ -920,7 +1006,8 @@ export class Orchestrator {
           projects: this.projects,
           n8n: !!n8n,
           github: !!github,
-          ...(folders ? { folders: [...this.folders] } : {})
+          ...(folders ? { folders: [...this.folders] } : {}),
+          edits: this.editsFor(task.id)
         },
         {
           onStatus: (activity, status) => {

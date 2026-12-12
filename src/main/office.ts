@@ -7,6 +7,7 @@ import { runDemoTask } from './demo'
 import { listFolder, readFolderFile } from './folder-files'
 import { host } from './host'
 import { deliveryTarget } from '@shared/delivery'
+import { demoLearnFromEdit, learnFromEdit } from './learn'
 import { attachShot, deleteMedia, pruneMedia, readMedia } from './media'
 import { deleteProjectFiles, deleteShot, pruneShots, shotPath } from './project-files'
 import { Orchestrator } from './orchestrator'
@@ -68,7 +69,8 @@ export async function startOffice(options: OfficeOptions): Promise<Orchestrator>
     folderFiles: { list: listFolder, read: (folder, path) => readFolderFile(folder, path) },
     caseless: process.platform === 'win32' || process.platform === 'darwin',
     cloudSchedules: !demo,
-    onSaved: () => keeper?.nudge()
+    onSaved: () => keeper?.nudge(),
+    learnFromEdit: demo ? demoLearnFromEdit : learnFromEdit
   })
   keeper = demo
     ? null

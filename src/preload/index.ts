@@ -34,6 +34,7 @@ const api: OfficeApi = {
   removeProjectShot: (projectId, shotId) => ipcRenderer.invoke('office:remove-project-shot', projectId, shotId),
   projectShotPreview: (projectId, shotId) => ipcRenderer.invoke('office:project-shot-preview', projectId, shotId),
   decideApproval: (id, approve, extras) => ipcRenderer.invoke('office:decide-approval', id, approve, extras),
+  editApproval: (id, content) => ipcRenderer.invoke('office:edit-approval', id, content),
   retryDelivery: (id, extras) => ipcRenderer.invoke('office:retry-delivery', id, extras),
   attachMedia: (id) => ipcRenderer.invoke('office:attach-media', id),
   removeMedia: (id) => ipcRenderer.invoke('office:remove-media', id),
