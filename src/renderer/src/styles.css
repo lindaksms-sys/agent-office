@@ -119,6 +119,10 @@ textarea { resize: vertical; }
 .count { background: var(--panel-2); border-radius: 999px; padding: 1px 7px; margin-left: 4px; }
 .task-card { background: var(--panel-2); border-left: 4px solid; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
 .task-card.failed { outline: 1px solid var(--bad); }
+.waiting-note { margin: 6px 0 4px; padding: 6px 8px; border-radius: 6px; background: rgba(245, 196, 81, 0.12); color: var(--warn); font-size: 12px; }
+.waiting-note .row { margin-top: 6px; gap: 6px; flex-wrap: wrap; align-items: center; }
+.waiting-note .row > select.tiny { flex: 0 1 auto; padding: 3px 6px; font-size: 12px; width: auto; }
+.waiting-note button.tiny { margin-left: 0; }
 .task-head { width: 100%; background: transparent; color: var(--text); padding: 0; display: flex; justify-content: space-between; gap: 8px; text-align: left; font-weight: 500; }
 .task-body { margin-top: 8px; }
 .tags { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }

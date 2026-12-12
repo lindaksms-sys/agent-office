@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { AGENTS, getAgent } from '@shared/agents'
-import { boardColumns, latestOutput, pendingFollowUp } from '@shared/tasks'
+import { boardColumns, latestOutput, pendingFollowUp, unassignedWait } from '@shared/tasks'
 import type { Task } from '@shared/types'
 import { EMPTY_TASKS, useOffice } from '../store'
 import { FollowUpForm, TaskThread } from './FollowUp'
@@ -53,6 +53,57 @@ function NewTaskForm() {
   )
 }
 
+/**
+ * Says why nobody's picked a task up when it's unassigned and nothing will take it, with a quick way
+ * to hand it to someone or switch Autopilot on.
+ */
+function WaitingNote({ task }: { task: Task }) {
+  const autopilot = useOffice((s) => !!s.snap?.settings.autopilot)
+  const wait = unassignedWait(task, autopilot)
+  if (!wait) return null
+  const { suggested } = wait
+  const text =
+    wait.reason === 'no-match'
+      ? "Waiting: no agent's skills match its tags, so nobody will pick it up."
+      : suggested
+        ? 'Waiting: Autopilot is off, so nobody will pick this up.'
+        : "Waiting: Autopilot is off and no agent's skills match its tags."
+  return (
+    <div className="waiting-note">
+      <span>{text}</span>
+      <div className="row">
+        {suggested && (
+          <button className="tiny" onClick={() => window.office.assignTask(task.id, suggested.id)}>
+            Give it to {suggested.name}
+          </button>
+        )}
+        <select
+          className="tiny"
+          value=""
+          aria-label="Give it to an agent"
+          onChange={(e) => e.target.value && window.office.assignTask(task.id, e.target.value)}
+        >
+          <option value="">{suggested ? 'Someone else…' : 'Give it to…'}</option>
+          {AGENTS.filter((a) => a.id !== suggested?.id).map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}, {a.role}
+            </option>
+          ))}
+        </select>
+        {wait.reason === 'autopilot-off' && suggested && (
+          <button
+            className="ghost tiny"
+            onClick={() => window.office.updateSettings({ autopilot: true })}
+            title="Free agents take unassigned tasks whose tags match their skills. Nothing is posted or sent without your OK."
+          >
+            Switch Autopilot on
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function TaskCard({ task }: { task: Task }) {
   const [open, setOpen] = useState(false)
   const agent = getAgent(task.workedBy ?? task.assignee ?? '')
@@ -64,6 +115,7 @@ function TaskCard({ task }: { task: Task }) {
         <span className="title">{task.title}</span>
         <span className="muted small">{agent ? agent.name : 'Unassigned'}</span>
       </button>
+      <WaitingNote task={task} />
       {(task.tags.length > 0 || waiting || task.cloud) && (
         <div className="tags">
           {task.cloud && (

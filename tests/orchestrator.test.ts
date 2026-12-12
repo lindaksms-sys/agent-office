@@ -89,6 +89,24 @@ describe('Orchestrator', () => {
     expect(run).not.toHaveBeenCalled()
   })
 
+  it('starts a waiting unassigned task as soon as it is given to an agent', () => {
+    const { o, run } = setup({ autopilot: false })
+    const task = o.createTask({ title: 'Write a post', brief: '', assignee: null, tags: ['social'] })
+    expect(run).not.toHaveBeenCalled()
+    o.assignTask(task.id, 'nobody')
+    expect(run).not.toHaveBeenCalled()
+    o.assignTask(task.id, 'social')
+    expect(run).toHaveBeenCalledOnce()
+    expect(o.snapshot().tasks[0].workedBy).toBe('social')
+  })
+
+  it('starts waiting unassigned tasks when Autopilot is switched on', () => {
+    const { o, run } = setup({ autopilot: false })
+    o.createTask({ title: 'Write a post', brief: '', assignee: null, tags: ['social'] })
+    o.updateSettings({ autopilot: true })
+    expect(run).toHaveBeenCalledOnce()
+  })
+
   it('lets a matching agent pick up an unassigned task on autopilot', () => {
     const { o, run } = setup({ autopilot: true })
     o.createTask({ title: 'Look into this', brief: '', assignee: null, tags: ['research'] })

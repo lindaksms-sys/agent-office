@@ -1,5 +1,6 @@
+import { matchAgentForTags } from './agents'
 import { editsNote } from './edits'
-import type { EditedPiece, FollowUp, Task, TaskStatus } from './types'
+import type { AgentDefinition, EditedPiece, FollowUp, Task, TaskStatus } from './types'
 
 /** The columns of the task board, in order. The sidebar and the meeting room screen both use them. */
 export const BOARD_COLUMNS: { status: TaskStatus[]; title: string }[] = [
@@ -21,6 +22,25 @@ export function boardColumns(tasks: Task[]): { title: string; tasks: Task[] }[] 
 export function pendingFollowUp(task: Task): FollowUp | null {
   const last = task.followUps?.[task.followUps.length - 1]
   return last && !last.reply ? last : null
+}
+
+/**
+ * Why a task in To do is sitting there with nobody on it, if that's the case.
+ * - 'autopilot-off': nobody's been given it and Autopilot is off, so no agent will take it.
+ * - 'no-match': Autopilot is on but no agent's skills match its tags.
+ * `suggested` is the agent whose skills best fit its tags, for a one-click hand-over.
+ */
+export function unassignedWait(
+  task: Task,
+  autopilot: boolean,
+  agents?: AgentDefinition[]
+): { reason: 'autopilot-off' | 'no-match'; suggested: AgentDefinition | null } | null {
+  if (task.status !== 'backlog' || task.assignee) return null
+  // A follow-up or cloud work goes back to whoever did it, Autopilot or not.
+  if (task.workedBy && (pendingFollowUp(task) || task.cloud)) return null
+  const suggested = matchAgentForTags(task.tags, agents)
+  if (!autopilot) return { reason: 'autopilot-off', suggested }
+  return suggested ? null : { reason: 'no-match', suggested: null }
 }
 
 /** A follow-up can be sent once an agent has produced something and isn't still working on it. */

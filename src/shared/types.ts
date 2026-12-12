@@ -471,6 +471,8 @@ export interface OfficeApi {
   openDataFolder(): Promise<void>
   /** Stop work that's under way. The task stays on the board with what was written so far. */
   stopTask(id: string): Promise<void>
+  /** Give a task in To do to one agent. */
+  assignTask(id: string, agentId: string): Promise<void>
   retryTask(id: string): Promise<void>
   /** Send a follow-up on a finished task to the agent who did it. */
   followUpTask(id: string, text: string): Promise<void>

@@ -320,6 +320,17 @@ export class Orchestrator {
     this.running.get(id)?.abort(STOPPED)
   }
 
+  /** Gives a task in To do to one agent, who picks it up as soon as they're free. */
+  assignTask(id: string, agentId: string): void {
+    const task = this.tasks.find((t) => t.id === id)
+    if (!task || task.status !== 'backlog') return
+    if (!this.deps.agents.some((a) => a.id === agentId)) return
+    this.updateTask(id, { assignee: agentId })
+    this.persist()
+    this.emit(true)
+    this.schedule()
+  }
+
   retryTask(id: string): void {
     const task = this.tasks.find((t) => t.id === id)
     if (!task) return
