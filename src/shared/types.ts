@@ -292,6 +292,22 @@ export interface ProjectRepo {
   private: boolean
 }
 
+/** A folder on the user's computer that agents may read. Added by the user in Settings. */
+export interface SharedFolder {
+  id: string
+  /** The folder's full path on this computer. */
+  path: string
+  /** Its last name, e.g. Proposals. */
+  name: string
+  addedAt: number
+}
+
+/** A shared folder linked to a project. The name is kept too, so the project still reads well if the folder is removed. */
+export interface ProjectFolder {
+  id: string
+  name: string
+}
+
 /** What the app knows about a screenshot kept with a project. The file itself is kept by the main process. */
 export interface ProjectShot {
   /** Short and made by the app. Agents name a screenshot by it. */
@@ -318,6 +334,8 @@ export interface Project {
   workflows?: ProjectWorkflow[]
   /** GitHub repos with this project's code. An agent reading the project is pointed at them. */
   repos?: ProjectRepo[]
+  /** Shared folders with this project's documents. An agent reading the project is pointed at them. */
+  folders?: ProjectFolder[]
   /**
    * True when the user is happy for the businesses and people in it to be named in anything that goes out.
    * False keeps them unnamed in public: agents describe them by what they do instead.
@@ -336,6 +354,7 @@ export interface ProjectInput {
   links: ProjectLink[]
   workflows?: ProjectWorkflow[]
   repos?: ProjectRepo[]
+  folders?: ProjectFolder[]
   namePublicly: boolean
 }
 
@@ -402,6 +421,8 @@ export interface AppSnapshot {
   leads: Lead[]
   notes: TeamNote[]
   projects: Project[]
+  /** Folders on this computer that agents may read. */
+  folders: SharedFolder[]
   connections: ConnectionStatus[]
   settings: Settings
 }
@@ -480,6 +501,10 @@ export interface OfficeApi {
   connectN8n(details: { url: string; apiKey: string }): Promise<{ ok: boolean; error?: string }>
   /** The user's n8n workflows by id and name, for linking to a project. Empty when n8n isn't connected. */
   n8nWorkflows(): Promise<{ ok: boolean; workflows: { id: string; name: string; active: boolean }[]; error?: string }>
+  /** Asks the user to pick folders agents may read, and shares them. */
+  addFolders(): Promise<{ ok: boolean; error?: string }>
+  /** Stops sharing a folder. Nothing in it is touched. */
+  removeFolder(id: string): Promise<void>
   /** Connects the user's GitHub with a fine-grained, read-only token they made there. */
   connectGithub(token: string): Promise<{ ok: boolean; error?: string }>
   /** The repos the user's GitHub token can see, for linking to a project. Empty when GitHub isn't connected. */

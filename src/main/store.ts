@@ -12,6 +12,7 @@ import {
   type RoutineCloud,
   type Settings,
   type Task,
+  type SharedFolder,
   type TeamNote
 } from '@shared/types'
 
@@ -22,6 +23,8 @@ export interface PersistedState {
   notes: TeamNote[]
   /** What the user has built. Missing in files saved before projects existed. */
   projects?: Project[]
+  /** Folders on this computer that agents may read. Missing in files saved before folders existed. */
+  folders?: SharedFolder[]
   /** What the app has set up on Anthropic's cloud. Missing until the first task runs there. */
   cloud?: CloudSetup
   /** Tasks the team starts by itself at set times. Missing in files saved before routines existed. */
@@ -61,13 +64,13 @@ const keyFile = () => join(dataDir(), 'anthropic-key.bin')
 /** How often the earlier copy is refreshed while the office is open. */
 const BACKUP_EVERY_MS = 10 * 60_000
 
-const fresh = (): PersistedState => ({ tasks: [], approvals: [], leads: [], notes: [], projects: [], routines: [], settings: { ...DEFAULT_SETTINGS } })
+const fresh = (): PersistedState => ({ tasks: [], approvals: [], leads: [], notes: [], projects: [], folders: [], routines: [], settings: { ...DEFAULT_SETTINGS } })
 
 /** Throws when the text isn't a saved office: cut short, empty or not ours. */
 function parseState(text: string): PersistedState {
   const raw = JSON.parse(text) as Partial<PersistedState> | null
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Not a saved office.')
-  for (const list of ['tasks', 'approvals', 'leads', 'notes', 'projects', 'routines'] as const) {
+  for (const list of ['tasks', 'approvals', 'leads', 'notes', 'projects', 'folders', 'routines'] as const) {
     if (raw[list] !== undefined && !Array.isArray(raw[list])) throw new Error('Not a saved office.')
   }
   return {
@@ -76,6 +79,7 @@ function parseState(text: string): PersistedState {
     leads: raw.leads ?? [],
     notes: raw.notes ?? [],
     projects: raw.projects ?? [],
+    folders: raw.folders ?? [],
     ...(raw.cloud ? { cloud: raw.cloud } : {}),
     routines: raw.routines ?? [],
     ...(raw.routineLeftovers?.length ? { routineLeftovers: raw.routineLeftovers } : {}),

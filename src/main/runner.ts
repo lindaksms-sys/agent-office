@@ -22,6 +22,8 @@ export interface RunCallbacks {
   n8n?: { list(): Promise<string>; read(ref: string): Promise<string> }
   /** Reads the user's GitHub, answering in words for the agent. Left out when GitHub isn't connected. */
   github?: { list(): Promise<string>; read(ref: string): Promise<string>; file(ref: string, path: string): Promise<string> }
+  /** Reads the folders the user shared, answering in words for the agent. Left out when none are shared. */
+  folders?: { list(folder: string, sub: string): Promise<string>; read(folder: string, path: string): Promise<string> }
   /**
    * Called when the agent wants the team to remember something the user said. Says whether it was kept,
    * is waiting for the user's OK or was already known, or why it couldn't be kept. Left out, agents can't remember.

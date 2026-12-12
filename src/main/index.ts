@@ -294,6 +294,18 @@ app.whenReady().then(async () => {
       return { ok: false, workflows: [], error: err instanceof Error ? err.message : String(err) }
     }
   })
+  ipcMain.handle('office:add-folders', async () => {
+    const options: Electron.OpenDialogOptions = {
+      title: 'Choose folders your agents may read',
+      buttonLabel: 'Share with agents',
+      properties: ['openDirectory', 'multiSelections']
+    }
+    const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    if (picked.canceled || picked.filePaths.length === 0) return { ok: true }
+    const result = orchestrator.addFolders(picked.filePaths)
+    return result.problem ? { ok: false, error: result.problem } : { ok: true }
+  })
+  ipcMain.handle('office:remove-folder', (_e, id: unknown) => orchestrator.removeFolder(String(id)))
   ipcMain.handle('office:connect-github', (_e, token: unknown) => signIn(() => connectGithubAccount(String(token ?? ''))))
   ipcMain.handle('office:github-repos', async () => {
     try {

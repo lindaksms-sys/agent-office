@@ -4,6 +4,7 @@ import type { AppSnapshot } from '@shared/types'
 import { canDeliver, connectionStatuses, deliver, githubReader, initConnections, n8nReader } from './connections'
 import { anthropicCloud, runTask } from './cloud'
 import { runDemoTask } from './demo'
+import { listFolder, readFolderFile } from './folder-files'
 import { host } from './host'
 import { deliveryTarget } from '@shared/delivery'
 import { attachShot, deleteMedia, pruneMedia, readMedia } from './media'
@@ -64,6 +65,8 @@ export async function startOffice(options: OfficeOptions): Promise<Orchestrator>
     // Demo mode never talks to a real n8n.
     n8n: () => (demo ? null : n8nReader()),
     github: () => (demo ? null : githubReader()),
+    folderFiles: { list: listFolder, read: (folder, path) => readFolderFile(folder, path) },
+    caseless: process.platform === 'win32' || process.platform === 'darwin',
     cloudSchedules: !demo,
     onSaved: () => keeper?.nudge()
   })

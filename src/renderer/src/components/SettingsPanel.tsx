@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { CLOUD_CAPS, DEFAULT_CLOUD_CAP, DEFAULT_SEARCH_LIMIT, SEARCH_LIMITS, type AppInfo, type Settings } from '@shared/types'
 import { useOffice } from '../store'
 import { Connections } from './Connections'
+import { Folders } from './Folders'
 
 const MODELS = [
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 (recommended)' },
@@ -207,6 +208,8 @@ export function SettingsPanel() {
       </section>
 
       <Connections />
+
+      <Folders />
 
       <section>
         <h3>Model</h3>

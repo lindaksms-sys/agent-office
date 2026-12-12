@@ -4,6 +4,7 @@ import { blogNotes } from '@shared/blog'
 import { isPictureLink } from '@shared/delivery'
 import { sameLead } from '@shared/leads'
 import { cleanNote, NOTES_MAX, notesFor, sameNote } from '@shared/memory'
+import { documentText, findFolder, FOLDER_LIMITS, folderLabels, folderName, isDriveRoot, listingText, type FolderEntry } from '@shared/folders'
 import { cleanProject, findShot, PROJECT_LIMITS, PROJECTS_MAX, sameProjectName } from '@shared/projects'
 import { cleanRoutine, isDue, ROUTINES_MAX, runDay, runTitle } from '@shared/routines'
 import { canFollowUp, pendingFollowUp } from '@shared/tasks'
@@ -27,11 +28,18 @@ import type {
   RoutineCloud,
   Settings,
   Task,
+  SharedFolder,
   TeamNote
 } from '@shared/types'
 import type { CloudSetup } from './cloud'
 import { DETACH, Detached } from './detach'
 import type { RunCallbacks, RunResult } from './runner'
+
+/** Reads documents in a shared folder. Only ever reads. */
+export interface FolderFiles {
+  list(folder: SharedFolder, sub: string): Promise<{ entries: FolderEntry[]; more: boolean; sub: string }>
+  read(folder: SharedFolder, path: string): Promise<{ path: string; text: string; pagesNote: string }>
+}
 
 /** Everything that's kept between runs of the app. */
 export interface OfficeState {
@@ -43,6 +51,8 @@ export interface OfficeState {
   notes?: TeamNote[]
   /** What the user has built, for the team to write about. Missing in files saved before projects existed. */
   projects?: Project[]
+  /** Folders on this computer that agents may read. Missing in files saved before folders existed. */
+  folders?: SharedFolder[]
   /** What the app has set up on Anthropic's cloud. Missing until the first task runs there. */
   cloud?: CloudSetup
   /** Tasks the team starts by itself at set times. Missing in files saved before routines existed. */
@@ -72,7 +82,7 @@ export interface OrchestratorDeps {
     apiKey: string,
     agent: AgentDefinition,
     task: Task,
-    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules' | 'runsOn' | 'cloudCap'> & { notes?: TeamNote[]; projects?: Project[]; n8n?: boolean; github?: boolean },
+    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules' | 'runsOn' | 'cloudCap'> & { notes?: TeamNote[]; projects?: Project[]; n8n?: boolean; github?: boolean; folders?: SharedFolder[] },
     cb: RunCallbacks,
     signal: AbortSignal
   ): Promise<RunResult>
@@ -100,6 +110,10 @@ export interface OrchestratorDeps {
   n8n?(): RunCallbacks['n8n'] | null
   /** What agents can read from the user's GitHub, or null when it isn't connected. */
   github?(): RunCallbacks['github'] | null
+  /** Reads documents in the folders the user shared. Left out, agents can't read folders. */
+  folderFiles?: FolderFiles
+  /** True where the computer treats File and file as the same name (Windows, Mac), so a folder isn't shared twice. */
+  caseless?: boolean
   /**
    * True when something is keeping routines running on Anthropic's cloud while that's where the team works.
    * Then the office leaves the timing to it. Otherwise routines are started here, while the office is open.
@@ -129,6 +143,7 @@ export class Orchestrator {
   private leads: Lead[]
   private notes: TeamNote[]
   private projects: Project[]
+  private folders: SharedFolder[]
   private cloud: CloudSetup
   private routines: Routine[]
   private routineLeftovers: RoutineCloud[]
@@ -165,6 +180,7 @@ export class Orchestrator {
     this.leads = state.leads ?? []
     this.notes = state.notes ?? []
     this.projects = state.projects ?? []
+    this.folders = state.folders ?? []
     this.cloud = state.cloud ?? { agents: {} }
     this.routines = state.routines ?? []
     this.routineLeftovers = state.routineLeftovers ?? []
@@ -193,6 +209,7 @@ export class Orchestrator {
       leads: this.leads.map((l) => ({ ...l })),
       notes: this.notes.map((n) => ({ ...n })),
       projects: this.projects.map((p) => ({ ...p, links: p.links.map((l) => ({ ...l })), shots: p.shots.map((x) => ({ ...x })) })),
+      folders: this.folders.map((f) => ({ ...f })),
       connections: this.deps.connections?.() ?? [],
       settings: { ...this.settings, hasApiKey: !!this.deps.getApiKey() }
     }
@@ -205,6 +222,7 @@ export class Orchestrator {
       leads: this.leads,
       notes: this.notes,
       projects: this.projects,
+      folders: this.folders,
       ...(this.cloud.environmentId ? { cloud: this.cloud } : {}),
       routines: this.routines,
       ...(this.routineLeftovers.length > 0 ? { routineLeftovers: this.routineLeftovers } : {}),
@@ -527,6 +545,67 @@ export class Orchestrator {
     return { id: existing?.id ?? this.projects[this.projects.length - 1].id }
   }
 
+  /** Shares folders with the team. Gives back why not, when a folder can't be shared. */
+  addFolders(paths: string[]): { problem?: string } {
+    const same = (a: string, b: string) => (this.deps.caseless ? a.toLowerCase() === b.toLowerCase() : a === b)
+    let problem: string | undefined
+    for (const raw of paths) {
+      const path = raw.trim().replace(/[\\/]+$/, '') || raw.trim()
+      if (!path) continue
+      if (isDriveRoot(raw)) {
+        problem = "A whole drive is too much to share. Pick the folders with the documents agents should read."
+        continue
+      }
+      if (this.folders.some((f) => same(f.path, path))) continue
+      if (this.folders.length >= FOLDER_LIMITS.folders) {
+        problem = `You can share up to ${FOLDER_LIMITS.folders} folders. Remove one first.`
+        break
+      }
+      this.folders = [...this.folders, { id: randomUUID(), path, name: folderName(path), addedAt: this.now() }]
+    }
+    this.persist()
+    this.emit(true)
+    return problem ? { problem } : {}
+  }
+
+  /** Stops sharing a folder, and unlinks it from projects. Nothing in the folder is touched. */
+  removeFolder(id: string): void {
+    if (!this.folders.some((f) => f.id === id)) return
+    this.folders = this.folders.filter((f) => f.id !== id)
+    this.projects = this.projects.map((p) => (p.folders?.some((f) => f.id === id) ? { ...p, folders: p.folders.filter((f) => f.id !== id) } : p))
+    this.persist()
+    this.emit(true)
+  }
+
+  /** What agents can ask of the shared folders, answered in words they read. Null when none are shared. */
+  private folderReader(): RunCallbacks['folders'] | undefined {
+    const files = this.deps.folderFiles
+    if (!files || this.folders.length === 0) return undefined
+    const folders = [...this.folders]
+    const labels = folderLabels(folders)
+    const pick = (ref: string) => {
+      const found = findFolder(folders, ref)
+      if (!found) throw new Error(`There's no shared folder called "${ref}". The folders are ${[...labels.values()].map((l) => `"${l}"`).join(', ')}.`)
+      return found
+    }
+    return {
+      list: async (ref, sub) => {
+        const chosen = ref.trim() ? [pick(ref)] : folders
+        const parts: string[] = []
+        for (const f of chosen) {
+          const { entries, more, sub: where } = await files.list(f, ref.trim() ? sub : '')
+          parts.push(listingText(labels.get(f.id)!, where, entries, more))
+        }
+        return parts.join('\n\n')
+      },
+      read: async (ref, path) => {
+        const f = pick(ref)
+        const doc = await files.read(f, path)
+        return documentText(labels.get(f.id)!, doc.path, doc.text, doc.pagesNote)
+      }
+    }
+  }
+
   deleteProject(id: string): void {
     if (!this.projects.some((p) => p.id === id)) return
     this.projects = this.projects.filter((p) => p.id !== id)
@@ -823,6 +902,7 @@ export class Orchestrator {
 
     const n8n = this.deps.n8n?.() ?? undefined
     const github = this.deps.github?.() ?? undefined
+    const folders = this.folderReader()
     try {
       const result = await this.deps.run(
         apiKey,
@@ -839,7 +919,8 @@ export class Orchestrator {
           notes: notesFor(agent.id, this.notes),
           projects: this.projects,
           n8n: !!n8n,
-          github: !!github
+          github: !!github,
+          ...(folders ? { folders: [...this.folders] } : {})
         },
         {
           onStatus: (activity, status) => {
@@ -894,6 +975,7 @@ export class Orchestrator {
           getProjects: () => this.projects,
           ...(n8n ? { n8n } : {}),
           ...(github ? { github } : {}),
+          ...(folders ? { folders } : {}),
           onRemember: (text, about) => {
             const result = this.addNote(text, about === 'me' ? agent.id : 'everyone', agent.id, task.id)
             if ('outcome' in result && result.outcome !== 'known') {

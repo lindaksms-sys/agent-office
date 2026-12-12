@@ -1,5 +1,5 @@
 import { looksSecret } from './memory'
-import type { Project, ProjectInput, ProjectLink, ProjectRepo, ProjectWorkflow } from './types'
+import type { Project, ProjectFolder, ProjectInput, ProjectLink, ProjectRepo, ProjectWorkflow } from './types'
 
 /**
  * The things the user has built, kept so the team can write and talk about them: a brief in the user's own
@@ -21,6 +21,7 @@ export const PROJECT_LIMITS = {
   caption: 200,
   workflows: 10,
   repos: 10,
+  folders: 10,
   /** The biggest screenshot kept, in bytes. The same as LinkedIn and Facebook take for a picture. */
   shotBytes: 10 * 1024 * 1024
 } as const
@@ -102,7 +103,14 @@ export function cleanProject(raw: unknown): Omit<ProjectInput, 'id'> | { problem
     }
   }
   if (repos.length > PROJECT_LIMITS.repos) return { problem: `Link up to ${PROJECT_LIMITS.repos} GitHub repos to a project.` }
-  return { name, summary, brief, links, workflows, repos, namePublicly: input.namePublicly === true }
+  const folders: ProjectFolder[] = []
+  for (const raw of Array.isArray(input.folders) ? input.folders : []) {
+    const id = oneLine((raw as ProjectFolder | undefined)?.id).slice(0, 80)
+    const label = oneLine((raw as ProjectFolder | undefined)?.name).slice(0, 200)
+    if (id && !folders.some((f) => f.id === id)) folders.push({ id, name: label || id })
+  }
+  if (folders.length > PROJECT_LIMITS.folders) return { problem: `Link up to ${PROJECT_LIMITS.folders} folders to a project.` }
+  return { name, summary, brief, links, workflows, repos, folders, namePublicly: input.namePublicly === true }
 }
 
 const plain = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
@@ -155,6 +163,8 @@ export interface Reads {
   n8n?: boolean
   /** The user's GitHub is connected. */
   github?: boolean
+  /** The user has shared folders from their computer. */
+  folders?: boolean
 }
 
 /** One project in full, as an agent reads it. `reads` says what the agent can look up about it. */
@@ -175,6 +185,13 @@ export function projectText(project: Project, canAttach: boolean, reads: Reads =
       `Its code is in these GitHub repos: ${repos.map((r) => `${r.id} (${r.private ? 'private' : 'public'})`).join(', ')}.` +
         (reads.github ? ' Call read_github_repo with one to see its README, files and recent changes.' : '') +
         (repos.some((r) => r.private) ? " Never quote a private repo's code in anything that goes out: describe what it does in your own words." : '')
+    )
+  }
+  const folders = project.folders ?? []
+  if (folders.length > 0) {
+    parts.push(
+      `Its documents are in these shared folders: ${folders.map((f) => `"${f.name}"`).join(', ')}.` +
+        (reads.folders ? ' Call list_folder_files with one to see what\'s there.' : '')
     )
   }
   if (project.shots.length > 0) {
