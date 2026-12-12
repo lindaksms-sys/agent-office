@@ -8,7 +8,7 @@ import { deliveryTarget } from '@shared/delivery'
 import { LEAD_STATUSES, leadsCsv } from '@shared/leads'
 import { mediaEndings, takesMedia, takesVideo } from '@shared/media'
 import type { ApprovalExtras, ConnectionId, LeadStatus, NewRoutineInput, NewTaskInput, ProjectInput, ProjectShot, Settings, WebsiteDetails } from '@shared/types'
-import { chooseAccount, connectAccount, connectWebsiteAccount, disconnect, reconnectAccount } from './connections'
+import { chooseAccount, connectAccount, connectN8nAccount, connectWebsiteAccount, disconnect, n8nWorkflows, reconnectAccount } from './connections'
 import { setHost } from './host'
 import { electronHost } from './hosts/electron'
 import { deleteMedia, isJpeg, isPng, previewMedia, storeDesign, storeMedia } from './media'
@@ -272,6 +272,17 @@ app.whenReady().then(async () => {
   ipcMain.handle('office:choose-account', async (_e, id: ConnectionId, choice: string) => {
     await chooseAccount(id, String(choice))
     orchestrator.refresh()
+  })
+  ipcMain.handle('office:connect-n8n', (_e, details: { url?: unknown; apiKey?: unknown }) =>
+    signIn(() => connectN8nAccount({ url: String(details?.url ?? ''), apiKey: String(details?.apiKey ?? '') }))
+  )
+  ipcMain.handle('office:n8n-workflows', async () => {
+    try {
+      const workflows = (await n8nWorkflows()) ?? []
+      return { ok: true, workflows: workflows.map((w) => ({ id: w.id, name: w.name, active: w.active })) }
+    } catch (err) {
+      return { ok: false, workflows: [], error: err instanceof Error ? err.message : String(err) }
+    }
   })
   ipcMain.handle('office:connect-website', (_e, details: WebsiteDetails) =>
     signIn(() =>

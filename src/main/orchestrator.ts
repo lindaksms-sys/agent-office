@@ -72,7 +72,7 @@ export interface OrchestratorDeps {
     apiKey: string,
     agent: AgentDefinition,
     task: Task,
-    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules' | 'runsOn' | 'cloudCap'> & { notes?: TeamNote[]; projects?: Project[] },
+    settings: Pick<Settings, 'model' | 'effort' | 'searchLimit' | 'blogRules' | 'runsOn' | 'cloudCap'> & { notes?: TeamNote[]; projects?: Project[]; n8n?: boolean },
     cb: RunCallbacks,
     signal: AbortSignal
   ): Promise<RunResult>
@@ -96,6 +96,8 @@ export interface OrchestratorDeps {
   dropShot?(projectId: string, shotId: string): void
   /** Throws away every kept screenshot of a project. */
   dropProject?(projectId: string): void
+  /** What agents can read from the user's n8n, or null when it isn't connected. */
+  n8n?(): RunCallbacks['n8n'] | null
   /**
    * True when something is keeping routines running on Anthropic's cloud while that's where the team works.
    * Then the office leaves the timing to it. Otherwise routines are started here, while the office is open.
@@ -817,6 +819,7 @@ export class Orchestrator {
     this.persist()
     this.emit(true)
 
+    const n8n = this.deps.n8n?.() ?? undefined
     try {
       const result = await this.deps.run(
         apiKey,
@@ -831,7 +834,8 @@ export class Orchestrator {
           cloudCap: this.settings.cloudCap,
           // The notes as they stand when the work starts. A note kept halfway through applies from the next task.
           notes: notesFor(agent.id, this.notes),
-          projects: this.projects
+          projects: this.projects,
+          n8n: !!n8n
         },
         {
           onStatus: (activity, status) => {
@@ -884,6 +888,7 @@ export class Orchestrator {
           },
           getLeads: () => this.leads.map((l) => ({ ...l })),
           getProjects: () => this.projects,
+          ...(n8n ? { n8n } : {}),
           onRemember: (text, about) => {
             const result = this.addNote(text, about === 'me' ? agent.id : 'everyone', agent.id, task.id)
             if ('outcome' in result && result.outcome !== 'known') {

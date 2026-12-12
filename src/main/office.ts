@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { AGENTS } from '@shared/agents'
 import type { AppSnapshot } from '@shared/types'
-import { canDeliver, connectionStatuses, deliver, initConnections } from './connections'
+import { canDeliver, connectionStatuses, deliver, initConnections, n8nReader } from './connections'
 import { anthropicCloud, runTask } from './cloud'
 import { runDemoTask } from './demo'
 import { host } from './host'
@@ -61,6 +61,8 @@ export async function startOffice(options: OfficeOptions): Promise<Orchestrator>
       attachShot(mediaDir(), approval.id, shotPath(projectsDir(), projectId, shot.id), shot, deliveryTarget(approval)),
     dropShot: (projectId, shotId) => deleteShot(projectsDir(), projectId, shotId),
     dropProject: (projectId) => deleteProjectFiles(projectsDir(), projectId),
+    // Demo mode never talks to a real n8n.
+    n8n: () => (demo ? null : n8nReader()),
     cloudSchedules: !demo,
     onSaved: () => keeper?.nudge()
   })

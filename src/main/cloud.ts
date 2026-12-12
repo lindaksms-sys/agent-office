@@ -304,7 +304,7 @@ async function startSession(
   cb: RunCallbacks,
   hooks: NonNullable<RunCallbacks['cloud']>
 ): Promise<string> {
-  const tools = toolSpecs(agent, !!cb.onRemember, settings.projects)
+  const tools = toolSpecs(agent, !!cb.onRemember, settings.projects, !!settings.n8n)
   const session = async () => {
     const { environmentId, agentId } = await ensureSetup(api, agent, settings.model, hooks)
     return api.createSession({
@@ -455,7 +455,7 @@ async function run(
       }
       const doing = toolStatus(name)
       if (doing) cb.onStatus(doing.activity, doing.status)
-      const answer = answerTool(agent, name, (call.input ?? {}) as Record<string, unknown>, cb)
+      const answer = await answerTool(agent, name, (call.input ?? {}) as Record<string, unknown>, cb)
       handled.add(id)
       if (answer.queued) queued++
       // Noted before the agent is told, so a crash in between can't lead to the same thing being done again.

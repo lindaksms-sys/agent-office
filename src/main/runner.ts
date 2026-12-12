@@ -18,6 +18,8 @@ export interface RunCallbacks {
   getLeads(): Lead[]
   /** The user's projects as they stand. Left out, agents can't read any. */
   getProjects?(): Project[]
+  /** Reads the user's n8n, answering in words for the agent. Left out when n8n isn't connected. */
+  n8n?: { list(): Promise<string>; read(ref: string): Promise<string> }
   /**
    * Called when the agent wants the team to remember something the user said. Says whether it was kept,
    * is waiting for the user's OK or was already known, or why it couldn't be kept. Left out, agents can't remember.
@@ -94,7 +96,7 @@ async function runInner(
   cb: RunCallbacks,
   signal?: AbortSignal
 ): Promise<RunResult> {
-  const tools: Anthropic.Beta.BetaToolUnion[] = toolSpecs(agent, !!cb.onRemember, settings.projects).map((spec) => ({ ...spec, strict: true }))
+  const tools: Anthropic.Beta.BetaToolUnion[] = toolSpecs(agent, !!cb.onRemember, settings.projects, !!settings.n8n).map((spec) => ({ ...spec, strict: true }))
   if (agent.webSearch) tools.push({ type: 'web_search_20260318', name: 'web_search', max_uses: searchBudget(settings.searchLimit) })
   const system = systemFor(agent, settings, !!cb.onRemember, taskWords(task))
 
@@ -178,11 +180,13 @@ async function runInner(
     }
 
     {
-      const results: Anthropic.Beta.BetaToolResultBlockParam[] = toolUses.map((use) => {
-        const answer = answerTool(agent, use.name, use.input as Record<string, unknown>, cb)
+      const results: Anthropic.Beta.BetaToolResultBlockParam[] = []
+      // One at a time, in order, so two approvals or leads from one turn land in the order the agent gave them.
+      for (const use of toolUses) {
+        const answer = await answerTool(agent, use.name, use.input as Record<string, unknown>, cb)
         if (answer.queued) approvalsRequested++
-        return { type: 'tool_result', tool_use_id: use.id, content: answer.content, ...(answer.isError ? { is_error: true } : {}) }
-      })
+        results.push({ type: 'tool_result', tool_use_id: use.id, content: answer.content, ...(answer.isError ? { is_error: true } : {}) })
+      }
       messages.push({ role: 'user', content: results })
       if (!checking) {
         output += '\n\n'

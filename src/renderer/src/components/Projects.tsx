@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { PROJECT_LIMITS, PROJECTS_MAX } from '@shared/projects'
-import type { Project, ProjectLink, ProjectShot } from '@shared/types'
-import { EMPTY_PROJECTS, useOffice } from '../store'
+import type { Project, ProjectLink, ProjectShot, ProjectWorkflow } from '@shared/types'
+import { EMPTY_CONNECTIONS, EMPTY_PROJECTS, useOffice } from '../store'
 
 const blankLink = (): ProjectLink => ({ label: '', url: '' })
 
@@ -11,10 +11,11 @@ interface Draft {
   summary: string
   brief: string
   links: ProjectLink[]
+  workflows: ProjectWorkflow[]
   namePublicly: boolean
 }
 
-const fresh = (): Draft => ({ name: '', summary: '', brief: '', links: [blankLink()], namePublicly: false })
+const fresh = (): Draft => ({ name: '', summary: '', brief: '', links: [blankLink()], workflows: [], namePublicly: false })
 
 const draftOf = (p: Project): Draft => ({
   id: p.id,
@@ -22,6 +23,7 @@ const draftOf = (p: Project): Draft => ({
   summary: p.summary,
   brief: p.brief,
   links: p.links.length > 0 ? p.links.map((l) => ({ ...l })) : [blankLink()],
+  workflows: (p.workflows ?? []).map((w) => ({ ...w })),
   namePublicly: p.namePublicly
 })
 
@@ -62,6 +64,57 @@ function Shot({ projectId, shot }: { projectId: string; shot: ProjectShot }) {
           </button>
         </div>
       </div>
+    </div>
+  )
+}
+
+/** The user's n8n workflows to tick, when n8n is connected. */
+function WorkflowPicker({ chosen, onChange }: { chosen: ProjectWorkflow[]; onChange(next: ProjectWorkflow[]): void }) {
+  const connected = useOffice((s) => (s.snap?.connections ?? EMPTY_CONNECTIONS).some((c) => c.id === 'n8n' && c.connected))
+  const [list, setList] = useState<{ id: string; name: string; active: boolean }[] | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!connected) return
+    let live = true
+    void window.office.n8nWorkflows().then((res) => {
+      if (!live) return
+      setList(res.workflows)
+      setError(res.ok ? '' : (res.error ?? "Couldn't read your workflows."))
+    })
+    return () => {
+      live = false
+    }
+  }, [connected])
+
+  if (!connected) {
+    return chosen.length > 0 ? (
+      <p className="muted small">
+        Linked n8n workflows: {chosen.map((w) => w.name).join(', ')}. Connect n8n in Settings to change them.
+      </p>
+    ) : null
+  }
+  const picked = new Set(chosen.map((w) => w.id))
+  // Workflows linked before but no longer in n8n still show, so they can be unticked.
+  const rows = [...(list ?? []), ...chosen.filter((w) => !(list ?? []).some((l) => l.id === w.id)).map((w) => ({ ...w, active: false }))]
+  return (
+    <div className="workflow-picker">
+      <span className="small muted">n8n workflows that make up this project (agents can read how often they've run)</span>
+      {list === null && !error && <p className="muted small">Reading your workflows…</p>}
+      {error && <p className="warn small">{error}</p>}
+      {rows.map((w) => (
+        <label key={w.id} className="check small">
+          <input
+            type="checkbox"
+            checked={picked.has(w.id)}
+            disabled={!picked.has(w.id) && chosen.length >= PROJECT_LIMITS.workflows}
+            onChange={(e) => onChange(e.target.checked ? [...chosen, { id: w.id, name: w.name }] : chosen.filter((c) => c.id !== w.id))}
+          />
+          <span>
+            {w.name} {!w.active && <span className="muted">(switched off)</span>}
+          </span>
+        </label>
+      ))}
+      {list && list.length === 0 && <p className="muted small">There are no workflows in your n8n yet.</p>}
     </div>
   )
 }
@@ -144,6 +197,8 @@ function ProjectForm({ draft, onDone }: { draft: Draft; onDone(id?: string): voi
         </button>
       )}
 
+      <WorkflowPicker chosen={d.workflows} onChange={(workflows) => set({ workflows })} />
+
       <label className="check">
         <input type="checkbox" checked={d.namePublicly} onChange={(e) => set({ namePublicly: e.target.checked })} />
         <span>
@@ -186,6 +241,9 @@ function ProjectCard({ project, onEdit }: { project: Project; onEdit(): void }) 
       </div>
       <p className="small">{project.summary}</p>
       {open && project.brief && <p className="muted small brief">{project.brief}</p>}
+      {open && (project.workflows ?? []).length > 0 && (
+        <p className="small muted">n8n: {(project.workflows ?? []).map((w) => w.name).join(', ')}</p>
+      )}
       {open && project.links.length > 0 && (
         <ul className="small project-links">
           {project.links.map((l) => (
@@ -214,6 +272,7 @@ function ProjectCard({ project, onEdit }: { project: Project; onEdit(): void }) 
         <span className="muted">
           {project.links.length} link{project.links.length === 1 ? '' : 's'} · {project.shots.length} screenshot
           {project.shots.length === 1 ? '' : 's'}
+          {(project.workflows ?? []).length > 0 && ` · ${(project.workflows ?? []).length} n8n workflow${(project.workflows ?? []).length === 1 ? '' : 's'}`}
         </span>
         <button className="ghost" onClick={() => setOpen(!open)}>
           {open ? 'Hide' : 'Open'}
