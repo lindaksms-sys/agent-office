@@ -28,7 +28,7 @@ Only what's needed to do the work you ask for, and only to the services below. Y
 
 Signing in to Gmail, LinkedIn and Meta happens in your own browser, with keys you registered yourself. For your website you type your site's admin email and password into the app. It sends them to your own site to sign in and doesn't keep the password.
 
-**GitHub.** An installed copy asks GitHub which version of Agent Office is the newest, so it can tell you when there's an update. The question is the same for everyone and carries nothing about you or your office. Like any web request, GitHub sees the internet address it came from. You can switch this off in Settings, under **About**.
+**GitHub.** An installed copy asks GitHub which version of Agent Office is the newest, so it can tell you when there's an update. On Windows it then downloads the new installer from GitHub. The question is the same for everyone and carries nothing about you or your office. Like any web request, GitHub sees the internet address it came from. You can switch this off in Settings, under **About**.
 
 That's the whole list. The app makes no other connections.
 

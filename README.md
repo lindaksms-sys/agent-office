@@ -140,7 +140,7 @@ The installers aren't signed with a paid developer certificate yet, so Windows a
 - **Windows.** Open the `.exe`. If a blue box says "Windows protected your PC", choose **More info**, then **Run anyway**.
 - **Mac.** Open the `.dmg` and drag Agent Office into Applications, then open it. macOS will say it can't check the app. Open **System Settings**, **Privacy & Security**, scroll down to the line about Agent Office and choose **Open Anyway**. You only do this once.
 
-The first time it opens, paste your Anthropic API key from [console.anthropic.com](https://console.anthropic.com). To update later, download the newer installer and run it over the top. Your office is kept.
+The first time it opens, paste your Anthropic API key from [console.anthropic.com](https://console.anthropic.com). On Windows, from version 0.1.2 on, newer versions download by themselves and go in when you restart or close the app. On a Mac, download the newer installer and run it over the top. Your office is kept either way.
 
 ## Run it from the source code
 
@@ -186,7 +186,7 @@ If `office.json` ever can't be read, for example after a power cut in the middle
 
 ### New versions
 
-An installed copy asks GitHub which version is the newest and shows a line at the top when there's one to get. It doesn't download or install anything by itself: the line opens the download page. You can switch the check off in **Settings**, **About**. A copy run from the source code doesn't check, because its updates come from the repository.
+An installed copy asks GitHub which version is the newest and shows a line at the top when there's one to get. On Windows it then downloads the new version in the background and the line becomes **Restart to update**; if you don't, it goes in the next time you close the app. On a Mac it can't update itself until the app is signed with an Apple developer certificate, so the line opens the download page instead. Only published releases are offered, never drafts. You can switch the check off in **Settings**, **About**. A copy run from the source code doesn't check, because its updates come from the repository.
 
 ## How it works
 

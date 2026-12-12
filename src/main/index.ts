@@ -19,6 +19,8 @@ import type { Orchestrator } from './orchestrator'
 import { startUpCheck } from './smoke'
 import { clearApiKey, loadTrouble, officeFile, officeFolder, saveApiKey } from './store'
 import { UpdateWatch } from './updates'
+import { SelfUpdate } from './self-update'
+import { autoUpdater } from 'electron-updater'
 
 /**
  * Set AGENT_OFFICE_SMOKE to a file path to check that a built app starts: it opens on made-up work in a
@@ -96,9 +98,24 @@ app.whenReady().then(async () => {
   const installed = app.isPackaged && !DEMO
   const updates = new UpdateWatch(app.getVersion())
   ipcMain.handle('office:app-info', () => ({ version: app.getVersion(), installed }))
-  ipcMain.handle('office:check-update', (_e, fresh?: boolean) =>
-    installed && orchestrator.snapshot().settings.checkUpdates !== false ? updates.check(!!fresh) : null
-  )
+  const looking = () => orchestrator.snapshot().settings.checkUpdates !== false
+  // An installed copy on Windows fetches a new version by itself and offers a restart. Elsewhere it only says one is out.
+  const self = installed && process.platform === 'win32' ? new SelfUpdate(autoUpdater, (news) => win?.webContents.send('office:update-news', news), looking) : null
+  self?.start()
+  ipcMain.handle('office:check-update', async (_e, fresh?: boolean) => {
+    if (!installed || !looking()) return null
+    if (self) {
+      if (fresh) await self.look()
+      if (self.current()) return self.current()
+    }
+    return updates.check(!!fresh)
+  })
+  ipcMain.handle('office:restart-to-update', () => {
+    if (!self?.ready()) return false
+    // Work in progress is put back on the board first, as when the app is closed normally.
+    orchestrator.stopAll()
+    return self.restart()
+  })
   ipcMain.handle('office:export-office', async () => {
     if (!existsSync(officeFile())) return null
     const day = new Date().toISOString().slice(0, 10)

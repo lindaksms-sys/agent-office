@@ -100,14 +100,19 @@ function About({ checkUpdates, update }: { checkUpdates: boolean; update(patch: 
             <span>Tell me when a newer version is out</span>
           </label>
           <p className="muted small">
-            To find out, the app asks GitHub which version is the newest. Nothing about you or your office is sent.
+            To find out, the app asks GitHub which version is the newest. Nothing about you or your office is sent. On
+            Windows a new version downloads by itself and goes in when you restart or close the app.
           </p>
           {checkUpdates && (
             <div className="row">
               <button className="ghost" onClick={look} disabled={looked === 'looking'}>
                 {looked === 'looking' ? 'Looking…' : 'Look now'}
               </button>
-              {news ? (
+              {news?.stage === 'ready' ? (
+                <button onClick={() => void window.office.restartToUpdate()}>Restart to update to {news.version}</button>
+              ) : news?.stage === 'downloading' ? (
+                <span className="muted small">Downloading version {news.version}…</span>
+              ) : news ? (
                 <a href={news.url} target="_blank" rel="noreferrer">
                   Version {news.version} is out. Get it
                 </a>

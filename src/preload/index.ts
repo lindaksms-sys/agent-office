@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AppSnapshot, OfficeApi } from '@shared/types'
+import type { AppSnapshot, OfficeApi, UpdateNews } from '@shared/types'
 
 const api: OfficeApi = {
   getSnapshot: () => ipcRenderer.invoke('office:get-snapshot'),
@@ -14,6 +14,12 @@ const api: OfficeApi = {
   clearFinished: () => ipcRenderer.invoke('office:clear-finished'),
   appInfo: () => ipcRenderer.invoke('office:app-info'),
   checkForUpdate: (fresh) => ipcRenderer.invoke('office:check-update', fresh),
+  onUpdateNews: (cb) => {
+    const listener = (_e: unknown, news: UpdateNews | null) => cb(news)
+    ipcRenderer.on('office:update-news', listener)
+    return () => ipcRenderer.removeListener('office:update-news', listener)
+  },
+  restartToUpdate: () => ipcRenderer.invoke('office:restart-to-update'),
   exportOffice: () => ipcRenderer.invoke('office:export-office'),
   openDataFolder: () => ipcRenderer.invoke('office:open-data-folder'),
   retryTask: (id) => ipcRenderer.invoke('office:retry-task', id),

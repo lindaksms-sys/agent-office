@@ -225,6 +225,11 @@ export interface Settings {
 export interface UpdateNews {
   version: string
   url: string
+  /**
+   * Only where the app updates itself (installed on Windows): 'downloading' while the new version is
+   * fetched in the background, 'ready' once it can be put in place with a restart.
+   */
+  stage?: 'downloading' | 'ready'
 }
 
 /** What the window may know about the app it's part of. */
@@ -399,6 +404,10 @@ export interface OfficeApi {
   appInfo(): Promise<AppInfo>
   /** A newer version, if there is one. `fresh` asks again even when it was checked a moment ago. */
   checkForUpdate(fresh?: boolean): Promise<UpdateNews | null>
+  /** Called when a new version starts downloading or is ready to put in place. */
+  onUpdateNews(cb: (news: UpdateNews | null) => void): () => void
+  /** Closes the app, puts the downloaded version in place and opens it again. False when nothing is ready. */
+  restartToUpdate(): Promise<boolean>
   /** Save a copy of the office (not keys or sign-ins) where the user chooses. Answers with the path, or null. */
   exportOffice(): Promise<string | null>
   openDataFolder(): Promise<void>
