@@ -32,6 +32,8 @@ Agent Office checks the key straight away. The key is encrypted with your system
 - Agents now look your workflows up when a task is about something you've automated, for example "Write a LinkedIn post about my WhatsApp booking automation".
 - In the **Projects** tab, edit a project and tick the n8n workflows that make it up. An agent reading that project is pointed straight at them.
 
+![Ticking n8n workflows on a project](n8n-project.png)
+
 ## If something goes wrong
 
 - **"n8n didn't accept the API key"**: the key was mistyped, deleted or has run out. Make a new one and connect again.
