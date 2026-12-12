@@ -268,3 +268,5 @@ button.tiny { padding: 2px 8px; font-size: 11px; margin-left: 8px; text-transfor
 .shot-about { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .shot-about input { width: 100%; }
 .shot-about .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-picker { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; max-height: 220px; overflow-y: auto; }
+.workflow-picker .check { margin-top: 0; }

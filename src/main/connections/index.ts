@@ -12,6 +12,8 @@ import { connectInstagram, connectInstagramWithToken, postToInstagram, selectedP
 import { connectLinkedIn, LINKEDIN_EXPIRED, postToLinkedIn, type LinkedInAccount } from './linkedin'
 import { host } from '../host'
 import type { MediaFile } from '../media'
+import { connectN8n, listWorkflows, workflowRuns, type N8nAccount } from './n8n'
+import { workflowsList, workflowText, type N8nWorkflow } from '@shared/n8n'
 import { connectWebsite, needsRenewal, publishBlogPost, renewWebsite, signOutWebsite, type WebsiteAccount } from './website'
 
 /** Everything secret about connected accounts. Only ever on disk encrypted, and never sent to the window. */
@@ -21,6 +23,7 @@ interface Secrets {
   facebook?: FacebookAccount
   instagram?: InstagramAccount
   website?: WebsiteAccount
+  n8n?: N8nAccount
 }
 
 const file = () => join(host().dataDir(), 'connections.bin')
@@ -81,7 +84,8 @@ export function connectionStatuses(): ConnectionStatus[] {
           }
         : {})
     },
-    { id: 'website', connected: !!secrets.website, account: secrets.website ? new URL(secrets.website.siteUrl).host : '' }
+    { id: 'website', connected: !!secrets.website, account: secrets.website ? new URL(secrets.website.siteUrl).host : '' },
+    { id: 'n8n', connected: !!secrets.n8n, account: secrets.n8n ? new URL(secrets.n8n.baseUrl).host : '' }
   ]
 }
 
@@ -146,6 +150,49 @@ export async function connectWebsiteAccount(details: WebsiteDetails): Promise<vo
   await save()
 }
 
+/** Checks the user's n8n address and API key work, and keeps them (encrypted). */
+export async function connectN8nAccount(details: { url: string; apiKey: string }): Promise<void> {
+  secrets = { ...secrets, n8n: await connectN8n(details) }
+  await save()
+}
+
+/** A short while in which the list of workflows is reused, so one task asking twice doesn't ask n8n twice. */
+const LIST_KEEP_MS = 60_000
+let listed: { at: number; baseUrl: string; workflows: N8nWorkflow[] } | null = null
+
+/** The user's n8n workflows, or null when n8n isn't connected. */
+export async function n8nWorkflows(): Promise<N8nWorkflow[] | null> {
+  const account = secrets.n8n
+  if (!account) return null
+  if (listed && listed.baseUrl === account.baseUrl && Date.now() - listed.at < LIST_KEEP_MS) return listed.workflows
+  const workflows = await listWorkflows(account)
+  listed = { at: Date.now(), baseUrl: account.baseUrl, workflows }
+  return workflows
+}
+
+/**
+ * What agents can ask of n8n, answered in words they read. Null when n8n isn't connected. Only ever reads:
+ * the workflow list, and how many times one ran.
+ */
+export function n8nReader(): { list(): Promise<string>; read(ref: string): Promise<string> } | null {
+  if (!secrets.n8n) return null
+  return {
+    list: async () => workflowsList((await n8nWorkflows()) ?? []),
+    read: async (ref) => {
+      const workflows = (await n8nWorkflows()) ?? []
+      const want = ref.trim().toLowerCase()
+      const found =
+        workflows.find((w) => w.id === ref.trim()) ??
+        workflows.find((w) => w.name.toLowerCase() === want) ??
+        workflows.find((w) => w.name.toLowerCase().includes(want))
+      if (!want || !found) throw new Error(`There's no n8n workflow called "${ref}". Call list_n8n_workflows to see them all.`)
+      const account = secrets.n8n
+      const runs = account ? await workflowRuns(account, found.id).catch(() => null) : null
+      return workflowText(found, runs)
+    }
+  }
+}
+
 let renewing: Promise<WebsiteAccount> | null = null
 
 /**
@@ -188,6 +235,7 @@ export async function chooseAccount(id: ConnectionId, choice: string): Promise<v
 export async function reconnectAccount(id: ConnectionId): Promise<void> {
   // The website has no saved keys to sign in with again: its password is never kept.
   if (id === 'website') throw new Error('Sign in to your website again from its card.')
+  if (id === 'n8n') throw new Error('Connect n8n again from its card with a new API key.')
   const saved = secrets[id]
   if (!saved) throw new Error('Connect this account first.')
   await connectAccount(id, saved.clientId, saved.clientSecret)

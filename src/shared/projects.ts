@@ -1,5 +1,5 @@
 import { looksSecret } from './memory'
-import type { Project, ProjectInput, ProjectLink } from './types'
+import type { Project, ProjectInput, ProjectLink, ProjectWorkflow } from './types'
 
 /**
  * The things the user has built, kept so the team can write and talk about them: a brief in the user's own
@@ -19,6 +19,7 @@ export const PROJECT_LIMITS = {
   url: 500,
   shots: 10,
   caption: 200,
+  workflows: 10,
   /** The biggest screenshot kept, in bytes. The same as LinkedIn and Facebook take for a picture. */
   shotBytes: 10 * 1024 * 1024
 } as const
@@ -85,7 +86,14 @@ export function cleanProject(raw: unknown): Omit<ProjectInput, 'id'> | { problem
     if (typeof link === 'string') return { problem: link }
     if (!links.some((l) => l.url === link.url)) links.push(link)
   }
-  return { name, summary, brief, links, namePublicly: input.namePublicly === true }
+  const workflows: ProjectWorkflow[] = []
+  for (const raw of Array.isArray(input.workflows) ? input.workflows : []) {
+    const id = oneLine((raw as ProjectWorkflow | undefined)?.id).slice(0, 80)
+    const label = oneLine((raw as ProjectWorkflow | undefined)?.name).slice(0, 200)
+    if (id && !workflows.some((w) => w.id === id)) workflows.push({ id, name: label || id })
+  }
+  if (workflows.length > PROJECT_LIMITS.workflows) return { problem: `Link up to ${PROJECT_LIMITS.workflows} n8n workflows to a project.` }
+  return { name, summary, brief, links, workflows, namePublicly: input.namePublicly === true }
 }
 
 const plain = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
@@ -132,11 +140,18 @@ function namingRule(project: Project): string {
         'Describe them by what they do instead, like "a hair salon" or "a local restaurant". You can use their names in notes to the user.'
 }
 
-/** One project in full, as an agent reads it. */
-export function projectText(project: Project, canAttach: boolean): string {
+/** One project in full, as an agent reads it. `canReadN8n` is true when the agent can look its workflows up. */
+export function projectText(project: Project, canAttach: boolean, canReadN8n = false): string {
   const parts = [`<project name="${project.name.replace(/"/g, "'")}">`, `What it is: ${project.summary}`, namingRule(project)]
   if (project.brief) parts.push(`The user's brief:\n${project.brief}`)
   if (project.links.length > 0) parts.push(`Links:\n${project.links.map((l) => `- ${l.label}: ${l.url}`).join('\n')}`)
+  const workflows = project.workflows ?? []
+  if (workflows.length > 0) {
+    parts.push(
+      `Built with these n8n workflows: ${workflows.map((w) => `"${w.name}" (id ${w.id})`).join(', ')}.` +
+        (canReadN8n ? ' Call read_n8n_workflow with one to see which apps it uses and how often it has run.' : '')
+    )
+  }
   if (project.shots.length > 0) {
     const lines = project.shots.map((s) => `- ${s.id}: ${s.caption || '(no description given)'}`)
     parts.push(
@@ -156,9 +171,9 @@ export const UP_FRONT_LIMIT = 24000
  * names come in full. `whole` is for an agent working where asking may mean waiting for the app to be opened
  * (Anthropic's cloud): then every project comes in full, as long as they're a reasonable read together.
  */
-export function projectsNote(projects: readonly Project[], about: string, canAttach: boolean, whole = false): string {
+export function projectsNote(projects: readonly Project[], about: string, canAttach: boolean, whole = false, canReadN8n = false): string {
   if (projects.length === 0) return ''
-  const everything = whole && projects.reduce((n, p) => n + projectText(p, canAttach).length, 0) <= UP_FRONT_LIMIT
+  const everything = whole && projects.reduce((n, p) => n + projectText(p, canAttach, canReadN8n).length, 0) <= UP_FRONT_LIMIT
   const named = everything ? [...projects] : projectsMentioned(about, projects)
   const list = projects.map((p) => `- ${p.name}: ${p.summary}`).join('\n')
   let note =
@@ -171,7 +186,7 @@ export function projectsNote(projects: readonly Project[], about: string, canAtt
     note += everything
       ? '\n\nHere they all are in full, so you never have to stop and ask:\n\n'
       : `\n\nThis task mentions ${named.length === 1 ? 'one of them, so here it is' : 'some of them, so here they are'} in full:\n\n`
-    note += named.map((p) => projectText(p, canAttach)).join('\n\n')
+    note += named.map((p) => projectText(p, canAttach, canReadN8n)).join('\n\n')
     if (named.length < projects.length) note += '\n\nIf the task is also about another project above, call read_project for it.'
   } else {
     note += '\n\nWhen the task is about one of these, call read_project with its name before you write anything about it.'

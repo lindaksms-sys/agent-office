@@ -134,6 +134,31 @@ const REMEMBER_TOOL: ToolSpec = {
   }
 }
 
+const LIST_N8N_TOOL: ToolSpec = {
+  name: 'list_n8n_workflows',
+  description: "List the user's n8n workflows: each one's name, id, whether it's switched on and which apps it uses.",
+  input_schema: { type: 'object', additionalProperties: false, required: [], properties: {} }
+}
+
+const READ_N8N_TOOL: ToolSpec = {
+  name: 'read_n8n_workflow',
+  description:
+    "Read one of the user's n8n workflows: the apps it uses, the user's own notes on it and how many times it has run and worked. " +
+    'Never what the runs carried or who they were for.',
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['workflow'],
+    properties: { workflow: text('The workflow\'s id or name, as list_n8n_workflows or a project gives it.') }
+  }
+}
+
+/** How an agent is told about the user's n8n. */
+export const N8N_BRIEF =
+  "The user has connected their n8n, where they build automations. When a task is about something they've automated, " +
+  'look it up with list_n8n_workflows and read_n8n_workflow before you write about it, and work from what they say. ' +
+  'Only quote run numbers as they are given, as "at least" or "so far", and never make up results, customers or figures.'
+
 const LIST_LEADS_TOOL: ToolSpec = {
   name: 'list_leads',
   description: "Read the user's leads list: everyone found so far, with contact details, why they fit and their status.",
@@ -142,10 +167,11 @@ const LIST_LEADS_TOOL: ToolSpec = {
 
 
 /** The tools this agent gets, besides web search. */
-export function toolSpecs(agent: AgentDefinition, canRemember: boolean, projects: readonly Project[] = []): ToolSpec[] {
+export function toolSpecs(agent: AgentDefinition, canRemember: boolean, projects: readonly Project[] = [], n8n = false): ToolSpec[] {
   const approval = agent.designs ? APPROVAL_TOOL_WITH_PICTURE : APPROVAL_TOOL
   const specs: ToolSpec[] = [hasShots(projects) ? withScreenshot(approval) : approval]
   if (projects.length > 0) specs.push(READ_PROJECT_TOOL)
+  if (n8n) specs.push(LIST_N8N_TOOL, READ_N8N_TOOL)
   if (agent.leads) specs.push(LIST_LEADS_TOOL)
   if (agent.leads === 'write') specs.push(SAVE_LEAD_TOOL)
   if (canRemember) specs.push(REMEMBER_TOOL)
@@ -178,7 +204,13 @@ export function blogRulesNote(rules: string): string {
 }
 
 /** What the office tells an agent about the user, besides its own job. */
-export type AgentContext = Pick<Settings, 'searchLimit'> & { blogRules?: string; notes?: TeamNote[]; projects?: Project[] }
+export type AgentContext = Pick<Settings, 'searchLimit'> & {
+  blogRules?: string
+  notes?: TeamNote[]
+  projects?: Project[]
+  /** True when the user's n8n is connected, so agents can read their workflows. */
+  n8n?: boolean
+}
 
 /**
  * Everything the agent is told before it reads the task. `about` is the task's own words, so that any
@@ -200,7 +232,8 @@ export function systemFor(agent: AgentDefinition, settings: AgentContext, canRem
   if (remembered) system += `\n\n${remembered}`
 
   const projects = settings.projects ?? []
-  const known = projectsNote(projects, about, hasShots(projects), away)
+  if (settings.n8n) system += `\n\n${N8N_BRIEF}`
+  const known = projectsNote(projects, about, hasShots(projects), away, !!settings.n8n)
   if (known) system += `\n\n${known}`
   return system
 }
@@ -212,6 +245,7 @@ export function toolStatus(name: string): { activity: 'thinking' | 'writing'; st
   if (name === 'remember') return { activity: 'thinking', status: 'Making a note for next time' }
   if (name === 'list_leads') return { activity: 'thinking', status: 'Checking the leads list' }
   if (name === 'read_project') return { activity: 'thinking', status: 'Reading up on your project' }
+  if (name === 'list_n8n_workflows' || name === 'read_n8n_workflow') return { activity: 'thinking', status: 'Looking at your n8n workflows' }
   return null
 }
 
@@ -224,7 +258,20 @@ export interface ToolAnswer {
 }
 
 /** Does what the agent asked for with one of its tools, and says what to tell it. Nothing here sends anything out. */
-export function answerTool(agent: AgentDefinition, name: string, input: Record<string, unknown>, cb: RunCallbacks): ToolAnswer {
+export async function answerTool(agent: AgentDefinition, name: string, input: Record<string, unknown>, cb: RunCallbacks): Promise<ToolAnswer> {
+  if (name === 'list_n8n_workflows' || name === 'read_n8n_workflow') {
+    if (!cb.n8n) return { isError: true, content: "The user's n8n isn't connected any more." }
+    try {
+      if (name === 'list_n8n_workflows') return { content: await cb.n8n.list() }
+      return { content: await cb.n8n.read(typeof input.workflow === 'string' ? input.workflow : '') }
+    } catch (err) {
+      return { isError: true, content: err instanceof Error ? err.message : String(err) }
+    }
+  }
+  return answerNow(agent, name, input, cb)
+}
+
+function answerNow(agent: AgentDefinition, name: string, input: Record<string, unknown>, cb: RunCallbacks): ToolAnswer {
   if (name === 'list_leads' && agent.leads) return { content: leadsForAgent(cb.getLeads()) }
   if (name === 'save_lead' && agent.leads === 'write') {
     const lead = cleanLead(input)
@@ -258,7 +305,7 @@ export function answerTool(agent: AgentDefinition, name: string, input: Record<s
         content: names ? `There's no project called "${asked}". The user's projects are ${names}.` : "The user hasn't added any projects."
       }
     }
-    return { content: projectText(project, hasShots(projects)) }
+    return { content: projectText(project, hasShots(projects), !!cb.n8n) }
   }
   if (name !== 'request_approval') return { isError: true, content: `Unknown tool ${name}` }
   const fields = ['channel', 'destination', 'content', 'reason'] as const

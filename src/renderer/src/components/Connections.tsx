@@ -574,6 +574,88 @@ function WebsiteConnection() {
   )
 }
 
+function N8nConnection() {
+  const n8n = useConnection('n8n')
+  const [url, setUrl] = useState('')
+  const [apiKey, setApiKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  if (n8n?.connected) {
+    return (
+      <div className="connection">
+        <div className="connection-head">
+          <strong>n8n</strong>
+          <span className="pill approved">Connected to {n8n.account}</span>
+        </div>
+        <p className="muted small">
+          Agents can read your workflows: their names, your notes on them, which apps they use and how many times
+          they've run. Never your saved logins and never what a run carried, such as customers' messages. Nothing in
+          n8n is ever changed or started. Link workflows to a project in the Projects tab.
+        </p>
+        <button className="ghost danger" onClick={() => window.office.disconnect('n8n')}>
+          Disconnect n8n
+        </button>
+      </div>
+    )
+  }
+
+  const connect = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    const res = await window.office.connectN8n({ url, apiKey })
+    setBusy(false)
+    if (res.ok) setApiKey('')
+    else setError(res.error ?? "Couldn't connect.")
+  }
+
+  return (
+    <div className="connection">
+      <div className="connection-head">
+        <strong>n8n</strong>
+        <span className="pill">Not connected</span>
+      </div>
+      <p className="muted small">
+        Let agents read your n8n workflows so they can write about what you've automated. Read-only: nothing in n8n
+        is changed or started.
+      </p>
+      <ol className="steps small">
+        <li>
+          In n8n, open <strong>Settings</strong>, then <strong>n8n API</strong>, then <strong>Create an API key</strong>.
+          Call it Agent Office.
+        </li>
+        <li>Copy the key and paste it below with your n8n's web address.</li>
+      </ol>
+      <p className="muted small">
+        <Link href={`${DOCS}/connect-n8n.md`}>Step by step guide</Link>
+      </p>
+      <form className="connect-form" onSubmit={connect}>
+        <input
+          placeholder="Your n8n address, e.g. https://n8n.example.com"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <input
+          type="password"
+          placeholder="n8n API key"
+          value={apiKey}
+          onChange={(e) => setApiKey(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <button type="submit" disabled={!url.trim() || !apiKey.trim() || busy}>
+          {busy ? 'Checking…' : 'Connect n8n'}
+        </button>
+        {error && <p className="error">{error}</p>}
+      </form>
+      <p className="muted small">The key is encrypted with your system keychain and stays on this computer.</p>
+    </div>
+  )
+}
+
 export function Connections() {
   return (
     <section>
@@ -587,6 +669,7 @@ export function Connections() {
       <FacebookConnection />
       <InstagramConnection />
       <WebsiteConnection />
+      <N8nConnection />
     </section>
   )
 }

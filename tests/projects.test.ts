@@ -72,6 +72,7 @@ describe('cleanProject', () => {
       summary: 'Books appointments',
       brief: 'Line one\n\nLine two',
       links: [{ label: 'example.com', url: 'https://example.com/a' }],
+      workflows: [],
       namePublicly: false
     })
   })
@@ -85,6 +86,11 @@ describe('cleanProject', () => {
     expect(cleanProject({ name: 'x', summary: 'y', links: [{ label: '', url: 'javascript:alert(1)' }] })).toHaveProperty('problem')
     expect(cleanProject({ name: 'x', summary: 'y', links: [{ label: '', url: 'file:///etc/passwd' }] })).toHaveProperty('problem')
     expect(cleanProject({ name: 'x', summary: 'y', links: [{ label: '', url: 'https://me:secret@example.com' }] })).toHaveProperty('problem')
+  })
+
+  it('keeps linked n8n workflows once each', () => {
+    const clean = cleanProject({ name: 'x', summary: 'y', workflows: [{ id: 'w1', name: 'Bookings' }, { id: 'w1', name: 'Again' }, { id: ' ', name: 'blank' }] })
+    expect(clean).toMatchObject({ workflows: [{ id: 'w1', name: 'Bookings' }] })
   })
 
   it('refuses a brief that is too long or has a key in it', () => {
@@ -171,31 +177,31 @@ describe('what agents are told', () => {
 })
 
 describe('the tools', () => {
-  it('reads a project', () => {
-    const answer = answerTool(research, 'read_project', { name: 'whatsapp booking assistant' }, callbacks([project()]))
+  it('reads a project', async () => {
+    const answer = await answerTool(research, 'read_project', { name: 'whatsapp booking assistant' }, callbacks([project()]))
     expect(answer.isError).toBeFalsy()
     expect(answer.content).toContain('Kwa Gogo')
   })
 
-  it('says which projects there are when asked for one that does not exist', () => {
-    const answer = answerTool(research, 'read_project', { name: 'Nope' }, callbacks([project()]))
+  it('says which projects there are when asked for one that does not exist', async () => {
+    const answer = await answerTool(research, 'read_project', { name: 'Nope' }, callbacks([project()]))
     expect(answer.isError).toBe(true)
     expect(answer.content).toContain('"WhatsApp booking assistant"')
   })
 
   const post = { channel: 'LinkedIn post', destination: 'My feed', content: 'Hello', reason: 'Show the work', picture: '' }
 
-  it('puts a screenshot on a LinkedIn post', () => {
+  it('puts a screenshot on a LinkedIn post', async () => {
     const queued: unknown[] = []
-    const answer = answerTool(social, 'request_approval', { ...post, screenshot: 'shot-aa' }, callbacks([project({ shots: [shot('shot-aa')] })], queued))
+    const answer = await answerTool(social, 'request_approval', { ...post, screenshot: 'shot-aa' }, callbacks([project({ shots: [shot('shot-aa')] })], queued))
     expect(answer.queued).toBe(true)
     expect(answer.content).toContain('with the screenshot')
     expect(queued[0]).toMatchObject({ screenshot: 'shot-aa' })
   })
 
-  it('still queues a post that cannot carry a screenshot, and says so', () => {
+  it('still queues a post that cannot carry a screenshot, and says so', async () => {
     const queued: unknown[] = []
-    const answer = answerTool(
+    const answer = await answerTool(
       social,
       'request_approval',
       { ...post, channel: 'Instagram post', screenshot: 'shot-aa' },
@@ -206,9 +212,9 @@ describe('the tools', () => {
     expect(queued[0]).not.toHaveProperty('screenshot')
   })
 
-  it('sends back a screenshot id that does not exist, queuing nothing', () => {
+  it('sends back a screenshot id that does not exist, queuing nothing', async () => {
     const queued: unknown[] = []
-    const answer = answerTool(social, 'request_approval', { ...post, screenshot: 'shot-zz' }, callbacks([project()], queued))
+    const answer = await answerTool(social, 'request_approval', { ...post, screenshot: 'shot-zz' }, callbacks([project()], queued))
     expect(answer.isError).toBe(true)
     expect(queued).toHaveLength(0)
   })

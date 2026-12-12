@@ -151,12 +151,14 @@ export function planFor(
     notes: TeamNote[]
     leads: Lead[]
     projects?: Project[]
+    connections?: { id: string; connected: boolean }[]
   },
   timezone: string
 ): RoutinePlan {
   const projects = office.projects ?? []
-  const tools = toolSpecs(agent, true, projects)
-  const settings = { ...office.settings, notes: notesFor(agent.id, office.notes), projects }
+  const n8n = !!office.connections?.some((c) => c.id === 'n8n' && c.connected)
+  const tools = toolSpecs(agent, true, projects, n8n)
+  const settings = { ...office.settings, notes: notesFor(agent.id, office.notes), projects, n8n }
   return {
     name: routineAgentName(routine),
     description: `${agent.name} (${agent.role}): ${describeWhen(routine.when)}.`,
