@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { getAgent } from '@shared/agents'
-import { boardColumns, pendingFollowUp } from '@shared/tasks'
+import { boardColumns, pendingFollowUp, unassignedWait } from '@shared/tasks'
 import type { Task } from '@shared/types'
 import { EMPTY_TASKS, useOffice } from '../store'
 import { MEETING_BOARD } from './layout'
@@ -46,15 +46,18 @@ function twoLines(ctx: CanvasRenderingContext2D, text: string, width: number): s
 }
 
 /** The small line under a task's title: who has it and anything worth flagging. */
-function cardNote(task: Task): { text: string; colour: string } {
+function cardNote(task: Task, autopilot: boolean): { text: string; colour: string } {
   const agent = getAgent(task.workedBy ?? task.assignee ?? '')
   const who = agent ? agent.name : 'Anyone free'
+  const wait = unassignedWait(task, autopilot)
+  if (wait?.reason === 'autopilot-off') return { text: 'Waiting: Autopilot is off', colour: '#f5c451' }
+  if (wait) return { text: 'Waiting: no matching agent', colour: '#f5c451' }
   if (task.status === 'failed') return { text: `${who} · failed`, colour: '#ff8a80' }
   if (pendingFollowUp(task)) return { text: `${who} · follow-up`, colour: '#9aa7ba' }
   return { text: who, colour: '#9aa7ba' }
 }
 
-function drawBoard(ctx: CanvasRenderingContext2D, tasks: Task[]): void {
+function drawBoard(ctx: CanvasRenderingContext2D, tasks: Task[], autopilot: boolean): void {
   ctx.fillStyle = '#0e1219'
   ctx.fillRect(0, 0, W, H)
 
@@ -113,7 +116,7 @@ function drawBoard(ctx: CanvasRenderingContext2D, tasks: Task[]): void {
       ctx.font = `600 30px ${FONT}`
       const lines = twoLines(ctx, task.title, cw - 44)
       lines.forEach((line, n) => ctx.fillText(line, cx + 26, cy + 28 + n * 34))
-      const note = cardNote(task)
+      const note = cardNote(task, autopilot)
       ctx.fillStyle = note.colour
       ctx.font = `400 24px ${FONT}`
       ctx.fillText(fit(ctx, note.text, cw - 44), cx + 26, cy + CARD_H - 20)
@@ -129,8 +132,8 @@ function drawBoard(ctx: CanvasRenderingContext2D, tasks: Task[]): void {
 }
 
 /** Everything the screen shows about the tasks, as one string, so it's redrawn only when that changes. */
-function boardKey(tasks: Task[]): string {
-  return tasks
+function boardKey(tasks: Task[], autopilot: boolean): string {
+  return (autopilot ? 'autopilot\n' : '') + tasks
     .map((t) => [t.id, t.status, t.title, t.workedBy ?? t.assignee ?? '', pendingFollowUp(t) ? 1 : 0, t.updatedAt].join('|'))
     .join('\n')
 }
@@ -142,7 +145,8 @@ function boardKey(tasks: Task[]): string {
 export function MeetingBoard() {
   const tasks = useOffice((s) => s.snap?.tasks ?? EMPTY_TASKS)
   const lookAt = useOffice((s) => s.lookAt)
-  const key = boardKey(tasks)
+  const autopilot = useOffice((s) => !!s.snap?.settings.autopilot)
+  const key = boardKey(tasks, autopilot)
 
   const screen = useMemo(() => {
     const canvas = document.createElement('canvas')
@@ -157,7 +161,8 @@ export function MeetingBoard() {
   useEffect(() => () => screen.texture.dispose(), [screen])
 
   useEffect(() => {
-    drawBoard(screen.ctx, useOffice.getState().snap?.tasks ?? EMPTY_TASKS)
+    const snap = useOffice.getState().snap
+    drawBoard(screen.ctx, snap?.tasks ?? EMPTY_TASKS, !!snap?.settings.autopilot)
     screen.texture.needsUpdate = true
   }, [screen, key])
 

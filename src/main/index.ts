@@ -142,6 +142,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('office:open-data-folder', async () => {
     await shell.openPath(officeFolder())
   })
+  ipcMain.handle('office:assign-task', (_e, id: string, agentId: string) => orchestrator.assignTask(String(id), String(agentId)))
   ipcMain.handle('office:retry-task', (_e, id: string) => orchestrator.retryTask(id))
   ipcMain.handle('office:follow-up-task', (_e, id: string, text: string) => orchestrator.followUpTask(id, String(text)))
   ipcMain.handle('office:decide-approval', (_e, id: string, approve: boolean, extras?: ApprovalExtras) =>

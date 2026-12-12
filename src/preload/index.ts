@@ -22,6 +22,7 @@ const api: OfficeApi = {
   restartToUpdate: () => ipcRenderer.invoke('office:restart-to-update'),
   exportOffice: () => ipcRenderer.invoke('office:export-office'),
   openDataFolder: () => ipcRenderer.invoke('office:open-data-folder'),
+  assignTask: (id, agentId) => ipcRenderer.invoke('office:assign-task', id, agentId),
   retryTask: (id) => ipcRenderer.invoke('office:retry-task', id),
   followUpTask: (id, text) => ipcRenderer.invoke('office:follow-up-task', id, text),
   addNote: (text, about) => ipcRenderer.invoke('office:add-note', text, about),
