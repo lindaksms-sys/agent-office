@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { pendingFollowUp, taskConversation, taskWords } from '@shared/tasks'
 import type { AgentDefinition, CloudRun, Lead, NewLead, Project, Settings, Task } from '@shared/types'
-import { answerTool, searchBudget, systemFor, toolSpecs, toolStatus, type AgentContext } from './agent-tools'
+import { answerTool, readsFor, searchBudget, systemFor, toolSpecs, toolStatus, type AgentContext } from './agent-tools'
 import type { CloudSetup } from './cloud'
 
 export { blogRulesNote, searchBudget, searchBudgetNote } from './agent-tools'
@@ -20,6 +20,8 @@ export interface RunCallbacks {
   getProjects?(): Project[]
   /** Reads the user's n8n, answering in words for the agent. Left out when n8n isn't connected. */
   n8n?: { list(): Promise<string>; read(ref: string): Promise<string> }
+  /** Reads the user's GitHub, answering in words for the agent. Left out when GitHub isn't connected. */
+  github?: { list(): Promise<string>; read(ref: string): Promise<string>; file(ref: string, path: string): Promise<string> }
   /**
    * Called when the agent wants the team to remember something the user said. Says whether it was kept,
    * is waiting for the user's OK or was already known, or why it couldn't be kept. Left out, agents can't remember.
@@ -96,7 +98,7 @@ async function runInner(
   cb: RunCallbacks,
   signal?: AbortSignal
 ): Promise<RunResult> {
-  const tools: Anthropic.Beta.BetaToolUnion[] = toolSpecs(agent, !!cb.onRemember, settings.projects, !!settings.n8n).map((spec) => ({ ...spec, strict: true }))
+  const tools: Anthropic.Beta.BetaToolUnion[] = toolSpecs(agent, !!cb.onRemember, settings.projects, readsFor(settings)).map((spec) => ({ ...spec, strict: true }))
   if (agent.webSearch) tools.push({ type: 'web_search_20260318', name: 'web_search', max_uses: searchBudget(settings.searchLimit) })
   const system = systemFor(agent, settings, !!cb.onRemember, taskWords(task))
 

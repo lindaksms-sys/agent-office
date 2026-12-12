@@ -145,7 +145,7 @@ describe('agents and n8n', () => {
 
   it('only offers the n8n tools when n8n is connected', () => {
     expect(toolSpecs(social, false).map((t) => t.name)).not.toContain('list_n8n_workflows')
-    expect(toolSpecs(social, false, [], true).map((t) => t.name)).toEqual(expect.arrayContaining(['list_n8n_workflows', 'read_n8n_workflow']))
+    expect(toolSpecs(social, false, [], { n8n: true }).map((t) => t.name)).toEqual(expect.arrayContaining(['list_n8n_workflows', 'read_n8n_workflow']))
     expect(systemFor(social, { searchLimit: 5, n8n: true }, false)).toContain('connected their n8n')
     expect(systemFor(social, { searchLimit: 5 }, false)).not.toContain('n8n')
   })
@@ -184,7 +184,7 @@ describe('agents and n8n', () => {
       createdAt: 1,
       updatedAt: 1
     }
-    expect(projectText(project, false, true)).toContain('"WhatsApp bookings" (id w1). Call read_n8n_workflow')
-    expect(projectText(project, false, false)).not.toContain('read_n8n_workflow')
+    expect(projectText(project, false, { n8n: true })).toContain('"WhatsApp bookings" (id w1). Call read_n8n_workflow')
+    expect(projectText(project, false, {})).not.toContain('read_n8n_workflow')
   })
 })

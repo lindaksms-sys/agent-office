@@ -3,7 +3,7 @@ import { deliveryTarget } from '@shared/delivery'
 import { cleanLead, leadsForAgent } from '@shared/leads'
 import { takesMedia } from '@shared/media'
 import { MEMORY_BRIEF, memoryNote } from '@shared/memory'
-import { findProject, findShot, hasShots, projectsNote, projectText } from '@shared/projects'
+import { findProject, findShot, hasShots, projectsNote, projectText, type Reads } from '@shared/projects'
 import { DEFAULT_SEARCH_LIMIT, type AgentDefinition, type Project, type Settings, type TeamNote } from '@shared/types'
 import type { RunCallbacks } from './runner'
 
@@ -159,6 +159,44 @@ export const N8N_BRIEF =
   'look it up with list_n8n_workflows and read_n8n_workflow before you write about it, and work from what they say. ' +
   'Only quote run numbers as they are given, as "at least" or "so far", and never make up results, customers or figures.'
 
+const LIST_GITHUB_TOOL: ToolSpec = {
+  name: 'list_github_repos',
+  description: "List the user's GitHub repos that they've shared with the team: each one's owner/name, whether it's private, its language and description.",
+  input_schema: { type: 'object', additionalProperties: false, required: [], properties: {} }
+}
+
+const READ_GITHUB_TOOL: ToolSpec = {
+  name: 'read_github_repo',
+  description: "Read one of the user's GitHub repos: its description, README, list of files and most recent commit messages.",
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['repo'],
+    properties: { repo: text('The repo as owner/name, as list_github_repos or a project gives it.') }
+  }
+}
+
+const READ_GITHUB_FILE_TOOL: ToolSpec = {
+  name: 'read_github_file',
+  description: "Read one text file from one of the user's GitHub repos, by the path read_github_repo lists. Only when the README isn't enough.",
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['repo', 'path'],
+    properties: {
+      repo: text('The repo as owner/name.'),
+      path: text('The file\'s path in the repo, e.g. src/index.ts.')
+    }
+  }
+}
+
+/** How an agent is told about the user's GitHub. */
+export const GITHUB_BRIEF =
+  "The user has shared some of their GitHub repos with the team. When a task is about something they've built, look it up with " +
+  'list_github_repos and read_github_repo before you write about it, and work from what the repo says. Most of their repos are ' +
+  "private: describe what a private repo does and why it matters in your own words, and never quote its code, file contents, file " +
+  'names or commit messages in anything that goes out (posts, emails, blog posts). Never make up features, results or users.'
+
 const LIST_LEADS_TOOL: ToolSpec = {
   name: 'list_leads',
   description: "Read the user's leads list: everyone found so far, with contact details, why they fit and their status.",
@@ -167,11 +205,12 @@ const LIST_LEADS_TOOL: ToolSpec = {
 
 
 /** The tools this agent gets, besides web search. */
-export function toolSpecs(agent: AgentDefinition, canRemember: boolean, projects: readonly Project[] = [], n8n = false): ToolSpec[] {
+export function toolSpecs(agent: AgentDefinition, canRemember: boolean, projects: readonly Project[] = [], reads: Reads = {}): ToolSpec[] {
   const approval = agent.designs ? APPROVAL_TOOL_WITH_PICTURE : APPROVAL_TOOL
   const specs: ToolSpec[] = [hasShots(projects) ? withScreenshot(approval) : approval]
   if (projects.length > 0) specs.push(READ_PROJECT_TOOL)
-  if (n8n) specs.push(LIST_N8N_TOOL, READ_N8N_TOOL)
+  if (reads.n8n) specs.push(LIST_N8N_TOOL, READ_N8N_TOOL)
+  if (reads.github) specs.push(LIST_GITHUB_TOOL, READ_GITHUB_TOOL, READ_GITHUB_FILE_TOOL)
   if (agent.leads) specs.push(LIST_LEADS_TOOL)
   if (agent.leads === 'write') specs.push(SAVE_LEAD_TOOL)
   if (canRemember) specs.push(REMEMBER_TOOL)
@@ -210,7 +249,12 @@ export type AgentContext = Pick<Settings, 'searchLimit'> & {
   projects?: Project[]
   /** True when the user's n8n is connected, so agents can read their workflows. */
   n8n?: boolean
+  /** True when the user's GitHub is connected, so agents can read the repos they shared. */
+  github?: boolean
 }
+
+/** What an agent with these settings can look up. */
+export const readsFor = (settings: { n8n?: boolean; github?: boolean }): Reads => ({ n8n: !!settings.n8n, github: !!settings.github })
 
 /**
  * Everything the agent is told before it reads the task. `about` is the task's own words, so that any
@@ -233,7 +277,8 @@ export function systemFor(agent: AgentDefinition, settings: AgentContext, canRem
 
   const projects = settings.projects ?? []
   if (settings.n8n) system += `\n\n${N8N_BRIEF}`
-  const known = projectsNote(projects, about, hasShots(projects), away, !!settings.n8n)
+  if (settings.github) system += `\n\n${GITHUB_BRIEF}`
+  const known = projectsNote(projects, about, hasShots(projects), away, readsFor(settings))
   if (known) system += `\n\n${known}`
   return system
 }
@@ -246,6 +291,9 @@ export function toolStatus(name: string): { activity: 'thinking' | 'writing'; st
   if (name === 'list_leads') return { activity: 'thinking', status: 'Checking the leads list' }
   if (name === 'read_project') return { activity: 'thinking', status: 'Reading up on your project' }
   if (name === 'list_n8n_workflows' || name === 'read_n8n_workflow') return { activity: 'thinking', status: 'Looking at your n8n workflows' }
+  if (name === 'list_github_repos' || name === 'read_github_repo' || name === 'read_github_file') {
+    return { activity: 'thinking', status: 'Looking at your code on GitHub' }
+  }
   return null
 }
 
@@ -264,6 +312,17 @@ export async function answerTool(agent: AgentDefinition, name: string, input: Re
     try {
       if (name === 'list_n8n_workflows') return { content: await cb.n8n.list() }
       return { content: await cb.n8n.read(typeof input.workflow === 'string' ? input.workflow : '') }
+    } catch (err) {
+      return { isError: true, content: err instanceof Error ? err.message : String(err) }
+    }
+  }
+  if (name === 'list_github_repos' || name === 'read_github_repo' || name === 'read_github_file') {
+    if (!cb.github) return { isError: true, content: "The user's GitHub isn't connected any more." }
+    const repo = typeof input.repo === 'string' ? input.repo : ''
+    try {
+      if (name === 'list_github_repos') return { content: await cb.github.list() }
+      if (name === 'read_github_repo') return { content: await cb.github.read(repo) }
+      return { content: await cb.github.file(repo, typeof input.path === 'string' ? input.path : '') }
     } catch (err) {
       return { isError: true, content: err instanceof Error ? err.message : String(err) }
     }
@@ -305,7 +364,7 @@ function answerNow(agent: AgentDefinition, name: string, input: Record<string, u
         content: names ? `There's no project called "${asked}". The user's projects are ${names}.` : "The user hasn't added any projects."
       }
     }
-    return { content: projectText(project, hasShots(projects), !!cb.n8n) }
+    return { content: projectText(project, hasShots(projects), { n8n: !!cb.n8n, github: !!cb.github }) }
   }
   if (name !== 'request_approval') return { isError: true, content: `Unknown tool ${name}` }
   const fields = ['channel', 'destination', 'content', 'reason'] as const

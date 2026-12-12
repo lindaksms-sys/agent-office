@@ -157,7 +157,7 @@ export interface Delivery {
   note?: string
 }
 
-export type ConnectionId = 'gmail' | 'linkedin' | 'facebook' | 'instagram' | 'website' | 'n8n'
+export type ConnectionId = 'gmail' | 'linkedin' | 'facebook' | 'instagram' | 'website' | 'n8n' | 'github'
 
 /** What the user types to connect their website's blog. The password is used once to sign in and never kept. */
 export interface WebsiteDetails {
@@ -284,6 +284,14 @@ export interface ProjectWorkflow {
   name: string
 }
 
+/** A GitHub repo linked to a project, by owner/name. */
+export interface ProjectRepo {
+  /** owner/name, e.g. octo/booking-bot. */
+  id: string
+  /** True for a private repo, so the project still says so if GitHub is disconnected. */
+  private: boolean
+}
+
 /** What the app knows about a screenshot kept with a project. The file itself is kept by the main process. */
 export interface ProjectShot {
   /** Short and made by the app. Agents name a screenshot by it. */
@@ -308,6 +316,8 @@ export interface Project {
   shots: ProjectShot[]
   /** n8n workflows that make up this project. An agent reading the project is pointed at them. */
   workflows?: ProjectWorkflow[]
+  /** GitHub repos with this project's code. An agent reading the project is pointed at them. */
+  repos?: ProjectRepo[]
   /**
    * True when the user is happy for the businesses and people in it to be named in anything that goes out.
    * False keeps them unnamed in public: agents describe them by what they do instead.
@@ -325,6 +335,7 @@ export interface ProjectInput {
   brief: string
   links: ProjectLink[]
   workflows?: ProjectWorkflow[]
+  repos?: ProjectRepo[]
   namePublicly: boolean
 }
 
@@ -469,6 +480,10 @@ export interface OfficeApi {
   connectN8n(details: { url: string; apiKey: string }): Promise<{ ok: boolean; error?: string }>
   /** The user's n8n workflows by id and name, for linking to a project. Empty when n8n isn't connected. */
   n8nWorkflows(): Promise<{ ok: boolean; workflows: { id: string; name: string; active: boolean }[]; error?: string }>
+  /** Connects the user's GitHub with a fine-grained, read-only token they made there. */
+  connectGithub(token: string): Promise<{ ok: boolean; error?: string }>
+  /** The repos the user's GitHub token can see, for linking to a project. Empty when GitHub isn't connected. */
+  githubRepos(): Promise<{ ok: boolean; repos: { id: string; description: string; private: boolean }[]; error?: string }>
   /** Signs in to the user's website as its admin, so approved blog posts can be put on it. */
   connectWebsite(details: WebsiteDetails): Promise<{ ok: boolean; error?: string }>
   /** Signs in again with the keys already saved, for sign-ins that run out. */

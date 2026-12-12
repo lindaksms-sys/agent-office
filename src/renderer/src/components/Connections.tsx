@@ -656,6 +656,85 @@ function N8nConnection() {
   )
 }
 
+function GithubConnection() {
+  const github = useConnection('github')
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  if (github?.connected) {
+    return (
+      <div className="connection">
+        <div className="connection-head">
+          <strong>GitHub</strong>
+          <span className="pill approved">Connected as {github.account}</span>
+        </div>
+        <p className="muted small">
+          Agents can read the repos you chose for the token: description, README, list of files, recent commit
+          messages and a file when a task needs it. They never quote a private repo's code in anything that goes
+          out, and nothing on GitHub is ever changed. Link repos to a project in the Projects tab.
+        </p>
+        <button className="ghost danger" onClick={() => window.office.disconnect('github')}>
+          Disconnect GitHub
+        </button>
+      </div>
+    )
+  }
+
+  const connect = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    const res = await window.office.connectGithub(token)
+    setBusy(false)
+    if (res.ok) setToken('')
+    else setError(res.error ?? "Couldn't connect.")
+  }
+
+  return (
+    <div className="connection">
+      <div className="connection-head">
+        <strong>GitHub</strong>
+        <span className="pill">Not connected</span>
+      </div>
+      <p className="muted small">
+        Let agents read the repos you choose, private ones too, so they can write about what you've built.
+        Read-only: nothing on GitHub is changed.
+      </p>
+      <ol className="steps small">
+        <li>
+          On GitHub, open <strong>Settings</strong>, <strong>Developer settings</strong>, <strong>Personal access
+          tokens</strong>, <strong>Fine-grained tokens</strong>, then <strong>Generate new token</strong>.
+        </li>
+        <li>
+          Under <strong>Repository access</strong> choose <strong>Only select repositories</strong> and pick the
+          repos. Under <strong>Permissions</strong> set <strong>Contents</strong> to <strong>Read-only</strong>.
+          Nothing else.
+        </li>
+        <li>Copy the token (it starts with github_pat_) and paste it below.</li>
+      </ol>
+      <p className="muted small">
+        <Link href={`${DOCS}/connect-github.md`}>Step by step guide</Link>
+      </p>
+      <form className="connect-form" onSubmit={connect}>
+        <input
+          type="password"
+          placeholder="github_pat_…"
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <button type="submit" disabled={!token.trim() || busy}>
+          {busy ? 'Checking…' : 'Connect GitHub'}
+        </button>
+        {error && <p className="error">{error}</p>}
+      </form>
+      <p className="muted small">The token is encrypted with your system keychain and stays on this computer.</p>
+    </div>
+  )
+}
+
 export function Connections() {
   return (
     <section>
@@ -670,6 +749,7 @@ export function Connections() {
       <InstagramConnection />
       <WebsiteConnection />
       <N8nConnection />
+      <GithubConnection />
     </section>
   )
 }

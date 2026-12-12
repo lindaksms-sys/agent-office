@@ -14,6 +14,8 @@ import { host } from '../host'
 import type { MediaFile } from '../media'
 import { connectN8n, listWorkflows, workflowRuns, type N8nAccount } from './n8n'
 import { workflowsList, workflowText, type N8nWorkflow } from '@shared/n8n'
+import { connectGithub, listFiles, listRepos, readFile, readReadme, recentCommits, type GithubAccount } from './github'
+import { fileText, findRepo, reposList, repoText, type GithubRepo } from '@shared/github'
 import { connectWebsite, needsRenewal, publishBlogPost, renewWebsite, signOutWebsite, type WebsiteAccount } from './website'
 
 /** Everything secret about connected accounts. Only ever on disk encrypted, and never sent to the window. */
@@ -24,6 +26,7 @@ interface Secrets {
   instagram?: InstagramAccount
   website?: WebsiteAccount
   n8n?: N8nAccount
+  github?: GithubAccount
 }
 
 const file = () => join(host().dataDir(), 'connections.bin')
@@ -85,7 +88,8 @@ export function connectionStatuses(): ConnectionStatus[] {
         : {})
     },
     { id: 'website', connected: !!secrets.website, account: secrets.website ? new URL(secrets.website.siteUrl).host : '' },
-    { id: 'n8n', connected: !!secrets.n8n, account: secrets.n8n ? new URL(secrets.n8n.baseUrl).host : '' }
+    { id: 'n8n', connected: !!secrets.n8n, account: secrets.n8n ? new URL(secrets.n8n.baseUrl).host : '' },
+    { id: 'github', connected: !!secrets.github, account: secrets.github?.login ?? '' }
   ]
 }
 
@@ -193,6 +197,62 @@ export function n8nReader(): { list(): Promise<string>; read(ref: string): Promi
   }
 }
 
+/** Checks the user's GitHub token works and is a fine-grained one, and keeps it (encrypted). */
+export async function connectGithubAccount(token: string): Promise<void> {
+  secrets = { ...secrets, github: await connectGithub(token) }
+  repoList = null
+  await save()
+}
+
+let repoList: { at: number; token: string; repos: GithubRepo[] } | null = null
+
+/** The repos the user's GitHub token can see, or null when GitHub isn't connected. */
+export async function githubRepos(): Promise<GithubRepo[] | null> {
+  const account = secrets.github
+  if (!account) return null
+  if (repoList && repoList.token === account.token && Date.now() - repoList.at < LIST_KEEP_MS) return repoList.repos
+  const repos = await listRepos(account)
+  repoList = { at: Date.now(), token: account.token, repos }
+  return repos
+}
+
+/** What agents can read from GitHub, answered in words they read. */
+export interface GithubReader {
+  list(): Promise<string>
+  read(ref: string): Promise<string>
+  file(ref: string, path: string): Promise<string>
+}
+
+/** What agents can ask of GitHub. Null when GitHub isn't connected. Only ever reads. */
+export function githubReader(): GithubReader | null {
+  if (!secrets.github) return null
+  const repo = async (ref: string) => {
+    const found = findRepo((await githubRepos()) ?? [], ref)
+    if (!found) throw new Error(`There's no GitHub repo called "${ref}" that the user shared. Call list_github_repos to see them all.`)
+    return found
+  }
+  const account = () => {
+    if (!secrets.github) throw new Error("The user's GitHub isn't connected any more.")
+    return secrets.github
+  }
+  return {
+    list: async () => reposList((await githubRepos()) ?? []),
+    read: async (ref) => {
+      const found = await repo(ref)
+      const [readme, files, commits] = await Promise.all([
+        readReadme(account(), found).catch(() => null),
+        listFiles(account(), found).catch(() => null),
+        recentCommits(account(), found).catch(() => null)
+      ])
+      return repoText(found, readme, files, commits)
+    },
+    file: async (ref, path) => {
+      const found = await repo(ref)
+      return fileText(found, path.trim(), await readFile(account(), found, path))
+    }
+  }
+}
+
 let renewing: Promise<WebsiteAccount> | null = null
 
 /**
@@ -236,6 +296,7 @@ export async function reconnectAccount(id: ConnectionId): Promise<void> {
   // The website has no saved keys to sign in with again: its password is never kept.
   if (id === 'website') throw new Error('Sign in to your website again from its card.')
   if (id === 'n8n') throw new Error('Connect n8n again from its card with a new API key.')
+  if (id === 'github') throw new Error('Connect GitHub again from its card with a new token.')
   const saved = secrets[id]
   if (!saved) throw new Error('Connect this account first.')
   await connectAccount(id, saved.clientId, saved.clientSecret)

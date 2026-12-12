@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { PROJECT_LIMITS, PROJECTS_MAX } from '@shared/projects'
-import type { Project, ProjectLink, ProjectShot, ProjectWorkflow } from '@shared/types'
+import type { Project, ProjectLink, ProjectRepo, ProjectShot, ProjectWorkflow } from '@shared/types'
 import { EMPTY_CONNECTIONS, EMPTY_PROJECTS, useOffice } from '../store'
 
 const blankLink = (): ProjectLink => ({ label: '', url: '' })
@@ -12,10 +12,11 @@ interface Draft {
   brief: string
   links: ProjectLink[]
   workflows: ProjectWorkflow[]
+  repos: ProjectRepo[]
   namePublicly: boolean
 }
 
-const fresh = (): Draft => ({ name: '', summary: '', brief: '', links: [blankLink()], workflows: [], namePublicly: false })
+const fresh = (): Draft => ({ name: '', summary: '', brief: '', links: [blankLink()], workflows: [], repos: [], namePublicly: false })
 
 const draftOf = (p: Project): Draft => ({
   id: p.id,
@@ -24,6 +25,7 @@ const draftOf = (p: Project): Draft => ({
   brief: p.brief,
   links: p.links.length > 0 ? p.links.map((l) => ({ ...l })) : [blankLink()],
   workflows: (p.workflows ?? []).map((w) => ({ ...w })),
+  repos: (p.repos ?? []).map((r) => ({ ...r })),
   namePublicly: p.namePublicly
 })
 
@@ -119,6 +121,57 @@ function WorkflowPicker({ chosen, onChange }: { chosen: ProjectWorkflow[]; onCha
   )
 }
 
+/** The user's GitHub repos to tick, when GitHub is connected. */
+function RepoPicker({ chosen, onChange }: { chosen: ProjectRepo[]; onChange(next: ProjectRepo[]): void }) {
+  const connected = useOffice((s) => (s.snap?.connections ?? EMPTY_CONNECTIONS).some((c) => c.id === 'github' && c.connected))
+  const [list, setList] = useState<{ id: string; description: string; private: boolean }[] | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!connected) return
+    let live = true
+    void window.office.githubRepos().then((res) => {
+      if (!live) return
+      setList(res.repos)
+      setError(res.ok ? '' : (res.error ?? "Couldn't read your repos."))
+    })
+    return () => {
+      live = false
+    }
+  }, [connected])
+
+  if (!connected) {
+    return chosen.length > 0 ? (
+      <p className="muted small">
+        Linked GitHub repos: {chosen.map((r) => r.id).join(', ')}. Connect GitHub in Settings to change them.
+      </p>
+    ) : null
+  }
+  const picked = new Set(chosen.map((r) => r.id))
+  // Repos linked before but no longer shared still show, so they can be unticked.
+  const rows = [...(list ?? []), ...chosen.filter((r) => !(list ?? []).some((l) => l.id === r.id)).map((r) => ({ ...r, description: '' }))]
+  return (
+    <div className="workflow-picker">
+      <span className="small muted">GitHub repos with this project's code (agents read the README and recent changes, and never quote private code)</span>
+      {list === null && !error && <p className="muted small">Reading your repos…</p>}
+      {error && <p className="warn small">{error}</p>}
+      {rows.map((r) => (
+        <label key={r.id} className="check small">
+          <input
+            type="checkbox"
+            checked={picked.has(r.id)}
+            disabled={!picked.has(r.id) && chosen.length >= PROJECT_LIMITS.repos}
+            onChange={(e) => onChange(e.target.checked ? [...chosen, { id: r.id, private: r.private }] : chosen.filter((c) => c.id !== r.id))}
+          />
+          <span>
+            {r.id} <span className="muted">({r.private ? 'private' : 'public'})</span>
+          </span>
+        </label>
+      ))}
+      {list && list.length === 0 && <p className="muted small">Your GitHub token can't see any repos yet.</p>}
+    </div>
+  )
+}
+
 function ProjectForm({ draft, onDone }: { draft: Draft; onDone(id?: string): void }) {
   const [d, setD] = useState<Draft>(draft)
   const [error, setError] = useState('')
@@ -198,6 +251,7 @@ function ProjectForm({ draft, onDone }: { draft: Draft; onDone(id?: string): voi
       )}
 
       <WorkflowPicker chosen={d.workflows} onChange={(workflows) => set({ workflows })} />
+      <RepoPicker chosen={d.repos} onChange={(repos) => set({ repos })} />
 
       <label className="check">
         <input type="checkbox" checked={d.namePublicly} onChange={(e) => set({ namePublicly: e.target.checked })} />
@@ -244,6 +298,9 @@ function ProjectCard({ project, onEdit }: { project: Project; onEdit(): void }) 
       {open && (project.workflows ?? []).length > 0 && (
         <p className="small muted">n8n: {(project.workflows ?? []).map((w) => w.name).join(', ')}</p>
       )}
+      {open && (project.repos ?? []).length > 0 && (
+        <p className="small muted">GitHub: {(project.repos ?? []).map((r) => r.id).join(', ')}</p>
+      )}
       {open && project.links.length > 0 && (
         <ul className="small project-links">
           {project.links.map((l) => (
@@ -273,6 +330,7 @@ function ProjectCard({ project, onEdit }: { project: Project; onEdit(): void }) 
           {project.links.length} link{project.links.length === 1 ? '' : 's'} · {project.shots.length} screenshot
           {project.shots.length === 1 ? '' : 's'}
           {(project.workflows ?? []).length > 0 && ` · ${(project.workflows ?? []).length} n8n workflow${(project.workflows ?? []).length === 1 ? '' : 's'}`}
+          {(project.repos ?? []).length > 0 && ` · ${(project.repos ?? []).length} GitHub repo${(project.repos ?? []).length === 1 ? '' : 's'}`}
         </span>
         <button className="ghost" onClick={() => setOpen(!open)}>
           {open ? 'Hide' : 'Open'}

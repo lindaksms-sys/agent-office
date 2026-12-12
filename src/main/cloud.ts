@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { leadsForAgent } from '@shared/leads'
 import { taskAsOneMessage, taskWords } from '@shared/tasks'
 import type { AgentDefinition, Lead, Settings, Task, TeamNote } from '@shared/types'
-import { answerTool, systemFor, toolSpecs, toolStatus, type AgentContext, type ToolSpec } from './agent-tools'
+import { answerTool, readsFor, systemFor, toolSpecs, toolStatus, type AgentContext, type ToolSpec } from './agent-tools'
 import { DETACH, Detached } from './detach'
 import { friendlyError, READY_CHECK, READY_NOTE, runAgentTask, type RunCallbacks, type RunResult } from './runner'
 
@@ -304,7 +304,7 @@ async function startSession(
   cb: RunCallbacks,
   hooks: NonNullable<RunCallbacks['cloud']>
 ): Promise<string> {
-  const tools = toolSpecs(agent, !!cb.onRemember, settings.projects, !!settings.n8n)
+  const tools = toolSpecs(agent, !!cb.onRemember, settings.projects, readsFor(settings))
   const session = async () => {
     const { environmentId, agentId } = await ensureSetup(api, agent, settings.model, hooks)
     return api.createSession({
