@@ -317,7 +317,7 @@ async function startSession(
       tools,
       webSearch: !!agent.webSearch,
       capDollars: Math.max(0, Number(settings.cloudCap) || 0),
-      message: taskAsOneMessage(task),
+      message: taskAsOneMessage(task, settings.edits),
       metadata: { app: 'agent-office', agent: agent.id, task: task.id }
     })
   }

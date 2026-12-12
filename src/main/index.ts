@@ -147,6 +147,10 @@ app.whenReady().then(async () => {
   ipcMain.handle('office:decide-approval', (_e, id: string, approve: boolean, extras?: ApprovalExtras) =>
     orchestrator.decideApproval(id, approve, extras)
   )
+  ipcMain.handle('office:edit-approval', (_e, id: string, content: unknown) => {
+    const result = orchestrator.editApproval(String(id), content === null ? null : content)
+    return 'problem' in result ? { ok: false, error: result.problem } : { ok: true }
+  })
   ipcMain.handle('office:retry-delivery', (_e, id: string, extras?: ApprovalExtras) => orchestrator.retryDelivery(id, extras))
   ipcMain.handle('office:add-note', (_e, text: string, about: string) => {
     const result = orchestrator.addNote(text, String(about))

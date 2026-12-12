@@ -135,6 +135,10 @@ textarea { resize: vertical; }
 .approval-head .right { margin-left: auto; }
 .approval .reason { margin: 8px 0; }
 .approval .content { white-space: pre-wrap; background: #0c0e12; border: 1px solid var(--line); border-radius: 6px; padding: 10px; font: inherit; font-size: 13px; max-height: 240px; overflow-y: auto; }
+.approval textarea.content.editing { width: 100%; box-sizing: border-box; max-height: none; resize: vertical; color: inherit; line-height: 1.45; }
+.approval .wording .small-row { gap: 6px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.approval .wording .small-row button { padding: 3px 10px; font-size: 12px; }
+.pill.edited { background: #2b2540; color: #cbb8ff; }
 .empty { text-align: center; color: var(--muted); padding: 30px 0; }
 
 /* Leads */

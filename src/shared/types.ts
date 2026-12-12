@@ -108,6 +108,13 @@ export interface Approval {
   /** Who or where it goes to, e.g. "jo@example.com" or "LinkedIn feed". */
   destination: string
   content: string
+  /**
+   * The agent's own words, kept when the user changed `content` in Approvals so they can undo their changes.
+   * Missing when the text is still exactly as the agent wrote it.
+   */
+  original?: string
+  /** True once the user's changes have been looked at for something the team should remember. */
+  learned?: boolean
   reason: string
   status: ApprovalStatus
   createdAt: number
@@ -137,6 +144,16 @@ export interface ApprovalMedia {
   size: number
   /** True when this is the agent's own picture, not a file the user picked. */
   designed?: boolean
+}
+
+/** A piece of work the user changed in Approvals, as the agent is told about it in a follow-up. */
+export interface EditedPiece {
+  channel: string
+  destination: string
+  /** The agent's own words. */
+  original: string
+  /** The words the user kept. */
+  content: string
 }
 
 /** What the user can add to an item at the moment they approve it. */
@@ -475,6 +492,11 @@ export interface OfficeApi {
   /** A screenshot as a data: address to show, or null when it's gone. */
   projectShotPreview(projectId: string, shotId: string): Promise<string | null>
   decideApproval(id: string, approve: boolean, extras?: ApprovalExtras): Promise<void>
+  /**
+   * Changes the words of an item waiting for the user's OK, or of an approved one that failed to go out.
+   * `null` puts back the agent's own words.
+   */
+  editApproval(id: string, content: string | null): Promise<{ ok: boolean; error?: string }>
   /** Try again to send an approved item that failed to go out, optionally with a different picture. */
   retryDelivery(id: string, extras?: ApprovalExtras): Promise<void>
   /**

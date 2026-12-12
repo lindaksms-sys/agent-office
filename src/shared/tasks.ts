@@ -1,4 +1,5 @@
-import type { FollowUp, Task, TaskStatus } from './types'
+import { editsNote } from './edits'
+import type { EditedPiece, FollowUp, Task, TaskStatus } from './types'
 
 /** The columns of the task board, in order. The sidebar and the meeting room screen both use them. */
 export const BOARD_COLUMNS: { status: TaskStatus[]; title: string }[] = [
@@ -47,7 +48,7 @@ export const briefMessage = (title: string, brief: string): string => `Task: ${t
  * The task as a conversation to send to Claude: the brief, then what the agent wrote and
  * each follow-up in order. It always ends on a user turn, which is the one to answer.
  */
-export function taskConversation(task: Task): ConversationTurn[] {
+export function taskConversation(task: Task, edits?: readonly EditedPiece[]): ConversationTurn[] {
   const turns: ConversationTurn[] = [
     { role: 'user', content: briefMessage(task.title, task.brief) }
   ]
@@ -56,7 +57,9 @@ export function taskConversation(task: Task): ConversationTurn[] {
   if (!pendingFollowUp(task)) return turns
   turns.push({ role: 'assistant', content: task.output.trim() || NO_OUTPUT })
   followUps.forEach((f, i) => {
-    turns.push({ role: 'user', content: `Follow-up from the user:\n\n${f.ask}` })
+    // What the user changed in Approvals goes with the follow-up being answered now.
+    const changed = i === followUps.length - 1 ? editsNote(edits) : ''
+    turns.push({ role: 'user', content: `${changed}Follow-up from the user:\n\n${f.ask}` })
     if (i < followUps.length - 1) turns.push({ role: 'assistant', content: f.reply.trim() || NO_OUTPUT })
   })
   return turns
@@ -66,8 +69,8 @@ export function taskConversation(task: Task): ConversationTurn[] {
  * The same conversation as one message, for a place that only takes the user's side to start with.
  * A task with no follow-up waiting is just its brief.
  */
-export function taskAsOneMessage(task: Task): string {
-  const turns = taskConversation(task)
+export function taskAsOneMessage(task: Task, edits?: readonly EditedPiece[]): string {
+  const turns = taskConversation(task, edits)
   if (turns.length === 1) return turns[0].content
   const earlier = turns
     .slice(0, -1)

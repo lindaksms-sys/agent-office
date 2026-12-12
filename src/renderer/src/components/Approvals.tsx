@@ -122,6 +122,90 @@ function MediaRow({ approval, target, by }: { approval: Approval; target: Connec
   )
 }
 
+/**
+ * The words that go out, and the user's way of changing them first. While the item can still go out
+ * the user can edit it, and once they have, put back the agent's own words.
+ */
+function Wording({
+  approval,
+  editable,
+  editing,
+  setEditing,
+  by
+}: {
+  approval: Approval
+  editable: boolean
+  editing: boolean
+  setEditing: (on: boolean) => void
+  by: string
+}) {
+  const [draft, setDraft] = useState(approval.content)
+  const [error, setError] = useState('')
+  const edited = approval.original !== undefined
+
+  const start = () => {
+    setDraft(approval.content)
+    setError('')
+    setEditing(true)
+  }
+  const save = async () => {
+    const result = await window.office.editApproval(approval.id, draft)
+    if (!result.ok) return setError(result.error ?? "Your changes couldn't be saved.")
+    setError('')
+    setEditing(false)
+  }
+  const undo = async () => {
+    const result = await window.office.editApproval(approval.id, null)
+    setError(result.ok ? '' : (result.error ?? `${by}'s version couldn't be put back.`))
+  }
+
+  if (editing) {
+    return (
+      <div className="wording">
+        <textarea
+          className="content editing"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          rows={Math.min(18, Math.max(5, draft.split('\n').length + 1))}
+          aria-label="The words that will go out"
+          autoFocus
+        />
+        <div className="row small-row">
+          <button onClick={save} disabled={!draft.trim()}>
+            Save my changes
+          </button>
+          <button className="ghost" onClick={() => setEditing(false)}>
+            Cancel
+          </button>
+          <span className="muted small">Keep any Subject:, Title: or summary lines at the top. They go out too.</span>
+        </div>
+        {error && <p className="warn small">{error}</p>}
+      </div>
+    )
+  }
+  return (
+    <div className="wording">
+      <pre className="content">{approval.content}</pre>
+      {(editable || edited) && (
+        <div className="row small-row">
+          {edited && <span className="pill edited">Edited by you</span>}
+          {editable && (
+            <button className="ghost" onClick={start} title="Change the words before you approve them">
+              Edit
+            </button>
+          )}
+          {editable && edited && (
+            <button className="ghost" onClick={undo} title={`Puts back ${by}'s own words`}>
+              Undo my changes
+            </button>
+          )}
+        </div>
+      )}
+      {error && <p className="warn small">{error}</p>}
+    </div>
+  )
+}
+
 function ApprovalCard({ approval }: { approval: Approval }) {
   const agent = getAgent(approval.agentId)
   const task = useOffice((s) => s.snap?.tasks.find((t) => t.id === approval.taskId))
@@ -147,6 +231,10 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   const withMedia = approval.media ? (approval.media.kind === 'video' ? 'video' : 'picture') : sendsDesign ? 'picture' : null
   const by = agent?.name ?? 'the agent'
   const [problem, setProblem] = useState('')
+  const [editing, setEditing] = useState(false)
+  // The words can change until they've gone out: while waiting for an OK, or after a send that failed.
+  const editable = approval.status === 'pending' || (approval.status === 'approved' && approval.delivery?.state === 'failed')
+  const unsaved = editing ? 'Save or cancel your changes first' : undefined
 
   const approveAsDraft = () => window.office.decideApproval(approval.id, true, { draftOnly: true })
   const approve = async () => {
@@ -193,7 +281,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
       </div>
       {task && <div className="muted small">For: {task.title}</div>}
       <p className="reason">{approval.reason}</p>
-      <pre className="content">{approval.content}</pre>
+      <Wording approval={approval} editable={editable} editing={editing} setEditing={setEditing} by={by} />
       {approval.status === 'pending' ? (
         <>
           {lapsed && (
@@ -224,18 +312,28 @@ function ApprovalCard({ approval }: { approval: Approval }) {
           <div className="row">
             <button
               onClick={approve}
-              title={going && withMedia ? `${going.hint}, with the ${withMedia}` : going?.hint}
-              disabled={needsPicture && !pictureOk}
+              title={unsaved ?? (going && withMedia ? `${going.hint}, with the ${withMedia}` : going?.hint)}
+              disabled={editing || (needsPicture && !pictureOk)}
             >
               {going ? going.label : 'Approve and copy'}
             </button>
             {isBlog && (
-              <button className="ghost" onClick={approveAsDraft} title="Puts it in your site's admin as a draft. Nothing goes live">
+              <button
+                className="ghost"
+                onClick={approveAsDraft}
+                disabled={editing}
+                title={unsaved ?? "Puts it in your site's admin as a draft. Nothing goes live"}
+              >
                 Approve and save as a draft
               </button>
             )}
             {needsPicture && (
-              <button className="ghost" onClick={approveAndCopy} title="Copies the caption so you can post it yourself">
+              <button
+                className="ghost"
+                onClick={approveAndCopy}
+                disabled={editing}
+                title={unsaved ?? 'Copies the caption so you can post it yourself'}
+              >
                 Approve and copy
               </button>
             )}
@@ -263,11 +361,12 @@ function ApprovalCard({ approval }: { approval: Approval }) {
                   {route && takesMedia(route.id) && <MediaRow approval={approval} target={route.id} by={by} />}
                   <button
                     onClick={() => window.office.retryDelivery(approval.id, needsPicture ? { imageUrl: picture.trim() } : undefined)}
-                    disabled={needsPicture && !pictureOk}
+                    disabled={editing || (needsPicture && !pictureOk)}
+                    title={unsaved}
                   >
                     Try again
                   </button>
-                  <button className="ghost" onClick={() => window.office.copyText(approval.content)}>
+                  <button className="ghost" onClick={() => window.office.copyText(approval.content)} disabled={editing} title={unsaved}>
                     Copy instead
                   </button>
                 </>
@@ -300,7 +399,8 @@ export function Approvals() {
   return (
     <div className="approvals">
       <p className="muted">
-        Agents never post or send anything on their own. Anything meant for the outside world lands here first.
+        Agents never post or send anything on their own. Anything meant for the outside world lands here first, and
+        you can edit the words before you approve them.
         Approving an email sends it from your Gmail. Approving a LinkedIn, Facebook or Instagram post publishes it on
         your profile, Page or account (with the picture the agent designed, or a picture or video of your own), and approving a blog post puts it on your website. That's once you've
         connected them in Settings. Everything else is copied so you can paste it where it needs to go.

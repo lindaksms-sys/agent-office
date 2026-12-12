@@ -105,7 +105,7 @@ async function runInner(
   const system = systemFor(agent, settings, !!cb.onRemember, taskWords(task))
 
   // The brief on its own, or the whole conversation so far when this is a follow-up.
-  const messages: Anthropic.Beta.BetaMessageParam[] = taskConversation(task)
+  const messages: Anthropic.Beta.BetaMessageParam[] = taskConversation(task, settings.edits)
   const followUp = !!pendingFollowUp(task)
 
   let output = ''

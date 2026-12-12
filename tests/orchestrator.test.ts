@@ -15,12 +15,15 @@ interface SetupOptions {
   /** Pretend an account is connected that can send approved items. Throws when it returns an Error. */
   deliver?: () => string | Error
   state?: Partial<OfficeState>
+  /** Stands in for the look at the user's edits. */
+  learn?: OrchestratorDeps['learnFromEdit']
 }
 
 function setup(opts: SetupOptions = {}) {
   const saved: unknown[] = []
   const delivered: string[] = []
   const notes: string[] = []
+  const contents: string[] = []
   let release!: () => void
   const gate = new Promise<void>((r) => (release = r))
   const run = vi.fn(async (_k: string, _a: unknown, _t: unknown, _s: unknown, cb: RunCallbacks) => {
@@ -46,12 +49,14 @@ function setup(opts: SetupOptions = {}) {
     getApiKey: () => 'test-key',
     run,
     onChange: () => {},
+    ...(opts.learn ? { learnFromEdit: opts.learn } : {}),
     ...(opts.deliver
       ? {
           // Like the real thing: an Instagram post can only go out once it has a picture.
           canDeliver: (a) => a.channel === 'Email' || a.channel === 'Blog post' || (a.channel === 'Instagram post' && !!a.imageUrl),
           deliver: async (a, title, userNotes) => {
             notes.push(userNotes)
+            contents.push(a.content)
             delivered.push(a.imageUrl ? `${a.destination}|${title}|${a.imageUrl}` : `${a.destination}|${title}`)
             const result = opts.deliver!()
             if (result instanceof Error) throw result
@@ -61,7 +66,7 @@ function setup(opts: SetupOptions = {}) {
       : {})
   }
   const o = new Orchestrator(deps)
-  return { o, run, release, saved, delivered, notes }
+  return { o, run, release, saved, delivered, notes, contents }
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
@@ -390,6 +395,80 @@ describe('sending approved items', () => {
     o.retryDelivery(id)
     await flush()
     expect(delivered).toHaveLength(2)
+  })
+
+  describe('editing in Approvals', () => {
+    it('sends the user\'s words, keeps the agent\'s and can put them back', async () => {
+      const { o, contents, id } = await awaitingApproval({ deliver: () => 'Sent' })
+      expect(o.editApproval(id, 'Subject: Hi Sam\n\nShorter, warmer email.\n\n')).toEqual({ ok: true })
+      expect(o.snapshot().approvals[0]).toMatchObject({ content: 'Subject: Hi Sam\n\nShorter, warmer email.', original: email.content })
+      // Putting the agent's words back forgets that it was edited.
+      o.editApproval(id, null)
+      expect(o.snapshot().approvals[0].content).toBe(email.content)
+      expect(o.snapshot().approvals[0].original).toBeUndefined()
+      o.editApproval(id, 'Mine')
+      o.decideApproval(id, true)
+      await flush()
+      expect(contents).toEqual(['Mine'])
+    })
+
+    it('refuses empty text and anything that has already gone out or been turned down', async () => {
+      const { o, id } = await awaitingApproval({ deliver: () => 'Sent' })
+      expect(o.editApproval(id, '   \n ')).toHaveProperty('problem')
+      expect(o.editApproval(id, 42)).toHaveProperty('problem')
+      o.decideApproval(id, true)
+      await flush()
+      expect(o.editApproval(id, 'Too late')).toHaveProperty('problem')
+      const other = await awaitingApproval({})
+      other.o.decideApproval(other.id, false)
+      expect(other.o.editApproval(other.id, 'Too late')).toHaveProperty('problem')
+    })
+
+    it('lets the user change the words after a failed send and before trying again', async () => {
+      let outcome: string | Error = new Error('Too long for LinkedIn.')
+      const { o, contents, id } = await awaitingApproval({ deliver: () => outcome })
+      o.decideApproval(id, true)
+      await flush()
+      expect(o.editApproval(id, 'Short one')).toEqual({ ok: true })
+      outcome = 'Sent'
+      o.retryDelivery(id)
+      await flush()
+      expect(contents).toEqual([email.content, 'Short one'])
+    })
+
+    it('suggests a Memory note from the user\'s changes once they approve, from the agent who wrote it', async () => {
+      const learn = vi.fn(async () => ({ note: 'Keep emails under 100 words.', about: 'me' as const }))
+      const { o, id } = await awaitingApproval({ learn })
+      o.editApproval(id, 'Short')
+      expect(learn).not.toHaveBeenCalled()
+      o.decideApproval(id, true)
+      await flush()
+      expect(learn).toHaveBeenCalledWith('test-key', 'Email', email.content, 'Short')
+      expect(o.snapshot().notes).toEqual([
+        expect.objectContaining({ text: 'Keep emails under 100 words.', about: 'outreach', from: 'outreach', status: 'suggested' })
+      ])
+    })
+
+    it('learns nothing from an item the user didn\'t change or turned down', async () => {
+      const learn = vi.fn(async () => ({ note: 'Anything.', about: 'everyone' as const }))
+      const plain = await awaitingApproval({ learn })
+      plain.o.decideApproval(plain.id, true)
+      const down = await awaitingApproval({ learn })
+      down.o.editApproval(down.id, 'Changed')
+      down.o.decideApproval(down.id, false)
+      await flush()
+      expect(learn).not.toHaveBeenCalled()
+    })
+
+    it('shows the agent the user\'s version when they send a follow-up', async () => {
+      const { o, run, id } = await awaitingApproval({})
+      o.editApproval(id, 'My version')
+      o.decideApproval(id, true)
+      const task = o.snapshot().tasks[0]
+      o.followUpTask(task.id, 'Now a shorter one')
+      const settings = run.mock.calls[1][3] as { edits?: unknown }
+      expect(settings.edits).toEqual([{ channel: 'Email', destination: email.destination, original: email.content, content: 'My version' }])
+    })
   })
 
   it('keeps the picture the user gave when approving and sends with it', async () => {

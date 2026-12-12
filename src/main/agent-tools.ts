@@ -5,7 +5,7 @@ import { takesMedia } from '@shared/media'
 import { MEMORY_BRIEF, memoryNote } from '@shared/memory'
 import { findProject, findShot, hasShots, projectsNote, projectText, type Reads } from '@shared/projects'
 import { foldersBrief } from '@shared/folders'
-import { DEFAULT_SEARCH_LIMIT, type AgentDefinition, type Project, type Settings, type SharedFolder, type TeamNote } from '@shared/types'
+import { DEFAULT_SEARCH_LIMIT, type AgentDefinition, type EditedPiece, type Project, type Settings, type SharedFolder, type TeamNote } from '@shared/types'
 import type { RunCallbacks } from './runner'
 
 /**
@@ -285,6 +285,8 @@ export type AgentContext = Pick<Settings, 'searchLimit'> & {
   github?: boolean
   /** The folders the user shared, when agents can read them. */
   folders?: SharedFolder[]
+  /** What the user changed in this task's approvals, so a follow-up works from their version. */
+  edits?: EditedPiece[]
 }
 
 /** What an agent with these settings can look up. */
