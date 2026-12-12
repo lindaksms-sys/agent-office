@@ -4,7 +4,8 @@ import { cleanLead, leadsForAgent } from '@shared/leads'
 import { takesMedia } from '@shared/media'
 import { MEMORY_BRIEF, memoryNote } from '@shared/memory'
 import { findProject, findShot, hasShots, projectsNote, projectText, type Reads } from '@shared/projects'
-import { DEFAULT_SEARCH_LIMIT, type AgentDefinition, type Project, type Settings, type TeamNote } from '@shared/types'
+import { foldersBrief } from '@shared/folders'
+import { DEFAULT_SEARCH_LIMIT, type AgentDefinition, type Project, type Settings, type SharedFolder, type TeamNote } from '@shared/types'
 import type { RunCallbacks } from './runner'
 
 /**
@@ -197,6 +198,36 @@ export const GITHUB_BRIEF =
   "private: describe what a private repo does and why it matters in your own words, and never quote its code, file contents, file " +
   'names or commit messages in anything that goes out (posts, emails, blog posts). Never make up features, results or users.'
 
+const LIST_FOLDER_TOOL: ToolSpec = {
+  name: 'list_folder_files',
+  description:
+    "List the documents (text, Markdown, CSV, PDF, Word) in the folders the user shared from their computer, newest change first. " +
+    'Leave folder empty to list every shared folder.',
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['folder', 'subfolder'],
+    properties: {
+      folder: text('The shared folder\'s name, or empty for all of them.'),
+      subfolder: text('A sub-folder inside it to list, e.g. Clients/2026, or empty for the whole folder.')
+    }
+  }
+}
+
+const READ_FOLDER_TOOL: ToolSpec = {
+  name: 'read_folder_file',
+  description: 'Read one document from a folder the user shared, by the path list_folder_files gives.',
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['folder', 'path'],
+    properties: {
+      folder: text('The shared folder\'s name.'),
+      path: text('The document\'s path inside the folder, e.g. Proposals/Salon bot.pdf.')
+    }
+  }
+}
+
 const LIST_LEADS_TOOL: ToolSpec = {
   name: 'list_leads',
   description: "Read the user's leads list: everyone found so far, with contact details, why they fit and their status.",
@@ -211,6 +242,7 @@ export function toolSpecs(agent: AgentDefinition, canRemember: boolean, projects
   if (projects.length > 0) specs.push(READ_PROJECT_TOOL)
   if (reads.n8n) specs.push(LIST_N8N_TOOL, READ_N8N_TOOL)
   if (reads.github) specs.push(LIST_GITHUB_TOOL, READ_GITHUB_TOOL, READ_GITHUB_FILE_TOOL)
+  if (reads.folders) specs.push(LIST_FOLDER_TOOL, READ_FOLDER_TOOL)
   if (agent.leads) specs.push(LIST_LEADS_TOOL)
   if (agent.leads === 'write') specs.push(SAVE_LEAD_TOOL)
   if (canRemember) specs.push(REMEMBER_TOOL)
@@ -251,10 +283,16 @@ export type AgentContext = Pick<Settings, 'searchLimit'> & {
   n8n?: boolean
   /** True when the user's GitHub is connected, so agents can read the repos they shared. */
   github?: boolean
+  /** The folders the user shared, when agents can read them. */
+  folders?: SharedFolder[]
 }
 
 /** What an agent with these settings can look up. */
-export const readsFor = (settings: { n8n?: boolean; github?: boolean }): Reads => ({ n8n: !!settings.n8n, github: !!settings.github })
+export const readsFor = (settings: { n8n?: boolean; github?: boolean; folders?: SharedFolder[] }): Reads => ({
+  n8n: !!settings.n8n,
+  github: !!settings.github,
+  folders: (settings.folders ?? []).length > 0
+})
 
 /**
  * Everything the agent is told before it reads the task. `about` is the task's own words, so that any
@@ -278,6 +316,8 @@ export function systemFor(agent: AgentDefinition, settings: AgentContext, canRem
   const projects = settings.projects ?? []
   if (settings.n8n) system += `\n\n${N8N_BRIEF}`
   if (settings.github) system += `\n\n${GITHUB_BRIEF}`
+  const shared = foldersBrief(settings.folders ?? [])
+  if (shared) system += `\n\n${shared}`
   const known = projectsNote(projects, about, hasShots(projects), away, readsFor(settings))
   if (known) system += `\n\n${known}`
   return system
@@ -294,6 +334,7 @@ export function toolStatus(name: string): { activity: 'thinking' | 'writing'; st
   if (name === 'list_github_repos' || name === 'read_github_repo' || name === 'read_github_file') {
     return { activity: 'thinking', status: 'Looking at your code on GitHub' }
   }
+  if (name === 'list_folder_files' || name === 'read_folder_file') return { activity: 'thinking', status: 'Reading your documents' }
   return null
 }
 
@@ -323,6 +364,16 @@ export async function answerTool(agent: AgentDefinition, name: string, input: Re
       if (name === 'list_github_repos') return { content: await cb.github.list() }
       if (name === 'read_github_repo') return { content: await cb.github.read(repo) }
       return { content: await cb.github.file(repo, typeof input.path === 'string' ? input.path : '') }
+    } catch (err) {
+      return { isError: true, content: err instanceof Error ? err.message : String(err) }
+    }
+  }
+  if (name === 'list_folder_files' || name === 'read_folder_file') {
+    if (!cb.folders) return { isError: true, content: "The user isn't sharing any folders any more." }
+    const folder = typeof input.folder === 'string' ? input.folder : ''
+    try {
+      if (name === 'list_folder_files') return { content: await cb.folders.list(folder, typeof input.subfolder === 'string' ? input.subfolder : '') }
+      return { content: await cb.folders.read(folder, typeof input.path === 'string' ? input.path : '') }
     } catch (err) {
       return { isError: true, content: err instanceof Error ? err.message : String(err) }
     }
@@ -364,7 +415,7 @@ function answerNow(agent: AgentDefinition, name: string, input: Record<string, u
         content: names ? `There's no project called "${asked}". The user's projects are ${names}.` : "The user hasn't added any projects."
       }
     }
-    return { content: projectText(project, hasShots(projects), { n8n: !!cb.n8n, github: !!cb.github }) }
+    return { content: projectText(project, hasShots(projects), { n8n: !!cb.n8n, github: !!cb.github, folders: !!cb.folders }) }
   }
   if (name !== 'request_approval') return { isError: true, content: `Unknown tool ${name}` }
   const fields = ['channel', 'destination', 'content', 'reason'] as const

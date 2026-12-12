@@ -3,7 +3,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { notesFor } from '@shared/memory'
 import { cronFor, describeWhen } from '@shared/routines'
 import { briefMessage } from '@shared/tasks'
-import type { AgentDefinition, Lead, Project, Routine, Settings, TeamNote } from '@shared/types'
+import type { AgentDefinition, Lead, Project, Routine, Settings, SharedFolder, TeamNote } from '@shared/types'
 import { systemFor, toolSpecs, type ToolSpec } from './agent-tools'
 import { cloudBudget, cloudNote, cloudTools, ensureEnvironment, type CloudApi } from './cloud'
 import type { Orchestrator, RoutineRun } from './orchestrator'
@@ -152,14 +152,16 @@ export function planFor(
     leads: Lead[]
     projects?: Project[]
     connections?: { id: string; connected: boolean }[]
+    folders?: SharedFolder[]
   },
   timezone: string
 ): RoutinePlan {
   const projects = office.projects ?? []
   const on = (id: string) => !!office.connections?.some((c) => c.id === id && c.connected)
-  const reads = { n8n: on('n8n'), github: on('github') }
+  const folders = office.folders ?? []
+  const reads = { n8n: on('n8n'), github: on('github'), folders: folders.length > 0 }
   const tools = toolSpecs(agent, true, projects, reads)
-  const settings = { ...office.settings, notes: notesFor(agent.id, office.notes), projects, ...reads }
+  const settings = { ...office.settings, notes: notesFor(agent.id, office.notes), projects, n8n: reads.n8n, github: reads.github, folders }
   return {
     name: routineAgentName(routine),
     description: `${agent.name} (${agent.role}): ${describeWhen(routine.when)}.`,

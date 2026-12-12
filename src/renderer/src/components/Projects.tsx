@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { PROJECT_LIMITS, PROJECTS_MAX } from '@shared/projects'
-import type { Project, ProjectLink, ProjectRepo, ProjectShot, ProjectWorkflow } from '@shared/types'
-import { EMPTY_CONNECTIONS, EMPTY_PROJECTS, useOffice } from '../store'
+import type { Project, ProjectFolder, ProjectLink, ProjectRepo, ProjectShot, ProjectWorkflow } from '@shared/types'
+import { EMPTY_CONNECTIONS, EMPTY_FOLDERS, EMPTY_PROJECTS, useOffice } from '../store'
 
 const blankLink = (): ProjectLink => ({ label: '', url: '' })
 
@@ -13,10 +13,11 @@ interface Draft {
   links: ProjectLink[]
   workflows: ProjectWorkflow[]
   repos: ProjectRepo[]
+  folders: ProjectFolder[]
   namePublicly: boolean
 }
 
-const fresh = (): Draft => ({ name: '', summary: '', brief: '', links: [blankLink()], workflows: [], repos: [], namePublicly: false })
+const fresh = (): Draft => ({ name: '', summary: '', brief: '', links: [blankLink()], workflows: [], repos: [], folders: [], namePublicly: false })
 
 const draftOf = (p: Project): Draft => ({
   id: p.id,
@@ -26,6 +27,7 @@ const draftOf = (p: Project): Draft => ({
   links: p.links.length > 0 ? p.links.map((l) => ({ ...l })) : [blankLink()],
   workflows: (p.workflows ?? []).map((w) => ({ ...w })),
   repos: (p.repos ?? []).map((r) => ({ ...r })),
+  folders: (p.folders ?? []).map((f) => ({ ...f })),
   namePublicly: p.namePublicly
 })
 
@@ -116,7 +118,7 @@ function WorkflowPicker({ chosen, onChange }: { chosen: ProjectWorkflow[]; onCha
           </span>
         </label>
       ))}
-      {list && list.length === 0 && <p className="muted small">There are no workflows in your n8n yet.</p>}
+      {list && list.length === 0 && !error && <p className="muted small">There are no workflows in your n8n yet.</p>}
     </div>
   )
 }
@@ -167,7 +169,30 @@ function RepoPicker({ chosen, onChange }: { chosen: ProjectRepo[]; onChange(next
           </span>
         </label>
       ))}
-      {list && list.length === 0 && <p className="muted small">Your GitHub token can't see any repos yet.</p>}
+      {list && list.length === 0 && !error && <p className="muted small">Your GitHub token can't see any repos yet.</p>}
+    </div>
+  )
+}
+
+/** The shared folders to tick, when any are shared. */
+function FolderPicker({ chosen, onChange }: { chosen: ProjectFolder[]; onChange(next: ProjectFolder[]): void }) {
+  const folders = useOffice((s) => s.snap?.folders ?? EMPTY_FOLDERS)
+  if (folders.length === 0) return null
+  const picked = new Set(chosen.map((f) => f.id))
+  return (
+    <div className="workflow-picker">
+      <span className="small muted">Shared folders with this project's documents</span>
+      {folders.map((f) => (
+        <label key={f.id} className="check small" title={f.path}>
+          <input
+            type="checkbox"
+            checked={picked.has(f.id)}
+            disabled={!picked.has(f.id) && chosen.length >= PROJECT_LIMITS.folders}
+            onChange={(e) => onChange(e.target.checked ? [...chosen, { id: f.id, name: f.name }] : chosen.filter((c) => c.id !== f.id))}
+          />
+          <span>{f.name}</span>
+        </label>
+      ))}
     </div>
   )
 }
@@ -252,6 +277,7 @@ function ProjectForm({ draft, onDone }: { draft: Draft; onDone(id?: string): voi
 
       <WorkflowPicker chosen={d.workflows} onChange={(workflows) => set({ workflows })} />
       <RepoPicker chosen={d.repos} onChange={(repos) => set({ repos })} />
+      <FolderPicker chosen={d.folders} onChange={(folders) => set({ folders })} />
 
       <label className="check">
         <input type="checkbox" checked={d.namePublicly} onChange={(e) => set({ namePublicly: e.target.checked })} />
@@ -301,6 +327,9 @@ function ProjectCard({ project, onEdit }: { project: Project; onEdit(): void }) 
       {open && (project.repos ?? []).length > 0 && (
         <p className="small muted">GitHub: {(project.repos ?? []).map((r) => r.id).join(', ')}</p>
       )}
+      {open && (project.folders ?? []).length > 0 && (
+        <p className="small muted">Folders: {(project.folders ?? []).map((f) => f.name).join(', ')}</p>
+      )}
       {open && project.links.length > 0 && (
         <ul className="small project-links">
           {project.links.map((l) => (
@@ -331,6 +360,7 @@ function ProjectCard({ project, onEdit }: { project: Project; onEdit(): void }) 
           {project.shots.length === 1 ? '' : 's'}
           {(project.workflows ?? []).length > 0 && ` · ${(project.workflows ?? []).length} n8n workflow${(project.workflows ?? []).length === 1 ? '' : 's'}`}
           {(project.repos ?? []).length > 0 && ` · ${(project.repos ?? []).length} GitHub repo${(project.repos ?? []).length === 1 ? '' : 's'}`}
+          {(project.folders ?? []).length > 0 && ` · ${(project.folders ?? []).length} folder${(project.folders ?? []).length === 1 ? '' : 's'}`}
         </span>
         <button className="ghost" onClick={() => setOpen(!open)}>
           {open ? 'Hide' : 'Open'}
