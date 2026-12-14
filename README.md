@@ -129,6 +129,29 @@ Things to know:
 - A run that Anthropic couldn't start shows the reason on the routine.
 - The office keeps up to 20 routines.
 
+### Record a video
+
+**Record** (next to the team along the top of the office) films the app at work for social media. You don't need to film anything: the app records its own window, so nothing else on your screen is ever in the video and Windows and Mac don't ask for screen recording permission.
+
+![Picking the shape of the video](docs/record-shapes.png)
+
+1. Pick the shape: **Tall** (9:16) for TikTok, Reels and Stories, **Square** for LinkedIn and Instagram feeds, or **Wide** (16:9) for LinkedIn, YouTube and your website. The tall video puts the office on top and the side panel underneath.
+2. Use the app as normal while it records: start tasks, open Approvals, click agents. A red bar across the top shows the time. The bar isn't in the video.
+3. Short labels go on the video by themselves, taken from what the team is really doing: "Rae is searching the web", "Sol has a LinkedIn post ready for your OK", "Leo found 3 new leads". The app's name and the time of day sit at the top.
+4. Press **Stop**, pick music and **Make my videos**. You can have the full-length video, a sped-up version of 30, 45 or 60 seconds, or both. The sped-up one shows the whole recording, with each label kept up long enough to read.
+
+![A frame of a tall sped-up video, with labels](docs/record-tall.png) ![Picking music and versions](docs/record-music.png)
+
+The videos are MP4 files (H.264 and AAC), which LinkedIn and TikTok take as they are. They're saved in your Videos folder, under **Agent Office**.
+
+Music: the app comes with four tracks (Bright Start, Lo-fi Desk, Deep Focus and Momentum) made for it, given away under [CC0](resources/music/LICENCE.md), so they're free to use anywhere, including on paid posts, with no credit needed. You can also pick a music file of your own, or have none.
+
+Things to know:
+
+- Keep the app open on screen while it records. Behind other windows is fine, minimised isn't.
+- What's in the side panel is what you see, so scroll it to the part you want shown.
+- A long recording takes a while to turn into a video. The sped-up version takes about a minute or two on most computers.
+
 ## Install
 
 Download the installer for your computer from the [Releases page](https://github.com/lindaksms-sys/agent-office/releases):
@@ -207,6 +230,9 @@ src/
   shared/routines.ts    how often a routine runs and when it's next due
   main/store.ts         saves tasks locally and keeps your key encrypted
   main/demo.ts          canned stand-in for Claude, used by demo mode
+  main/recorder.ts      keeps a video recording on disk and makes the MP4s with ffmpeg
+  shared/recording.ts   video shapes and layouts, the labels and the ffmpeg settings
+  renderer/src/recorder.ts  films the window, lays it out and puts the labels on
   renderer/             the React app and the 3D office (React Three Fiber)
   renderer/src/scene/layout.ts  the floor plan: walls, doors, seats and walking routes
 ```
@@ -218,6 +244,7 @@ src/
 - Connected accounts use the standard browser sign-in for desktop apps (OAuth on a local port, with PKCE where the service supports it). Keys and sign-ins are encrypted with the operating system's keychain and never reach the app's window. Gmail is asked only for permission to send and to see your address. LinkedIn is asked only for permission to post and to see your name. Facebook is asked only for the Pages you choose to share and permission to post to them, and Instagram for permission to publish to the account linked to your Page. The website connection signs in as your site's own admin with your email and password, keeps the sign-in but never the password, and only adds blog posts as drafts for your site's own publish step to accept or turn down.
 - With **On Anthropic's cloud** chosen, each task runs as a session on [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) under your own key. The session gets web search (for the agents that have it) and the same `request_approval`, leads and memory tools as on your computer. Those tools are answered by this app, not by the cloud, so the session waits for the app to carry them out and nothing that touches your accounts or your lists happens anywhere else. The cloud container's own tools for running commands and reading or writing files are switched off on every session. The app also refuses any request to use one. Your account sign-ins are never sent there. The app keeps the session's id with the task, so after a restart it reads back what happened and carries on without doing anything twice.
 - A routine on the cloud is a [scheduled deployment](https://platform.claude.com/docs/en/managed-agents/scheduled-deployments) plus an agent that carries the same prompt and tools a task gets, with the spending cap copied onto every run. Its runs are ordinary cloud sessions, so the same rules hold: only web search is switched on. Approvals, leads and memory are answered by the app when it next opens. Your time zone's name is sent with the schedule so the times mean what you expect.
+- Recording uses Electron's own window capture: when the page asks to share a screen, the app hands it its own window and nothing else, so there's no screen recording permission and no way to film other apps. Videos are made by [ffmpeg](https://ffmpeg.org), which comes with the app through [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static). ffmpeg is a separate program under the GPL; its licence and source details are in `node_modules/ffmpeg-static/` and in the installed app's resources. Nothing about a recording leaves your computer.
 - If a request is declined by Claude's safety checks, the API retries it on a suitable fallback model automatically.
 
 ## Adding an agent

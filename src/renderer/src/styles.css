@@ -282,3 +282,39 @@ button.tiny { padding: 2px 8px; font-size: 11px; margin-left: 8px; text-transfor
 .folder-list li { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
 .folder-path { display: flex; flex-direction: column; min-width: 0; }
 .folder-path .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Recording a video of the office */
+.app.recording { height: calc(100% - 44px); margin-top: 44px; }
+.rec-bar { position: fixed; top: 0; left: 0; right: 0; height: 44px; z-index: 50; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: #1a0f10; border-bottom: 1px solid #4a2326; }
+.rec-bar .grow, .music-row .grow { flex: 1; }
+.rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #ff4d4f; display: inline-block; }
+.rec-dot.live { animation: rec-blink 1.2s infinite; }
+@keyframes rec-blink { 50% { opacity: 0.25; } }
+.record-chip { border-color: #5a2a2c; }
+.rec-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(5, 6, 9, 0.6); display: flex; align-items: center; justify-content: center; }
+.rec-dialog { width: 620px; max-width: calc(100vw - 40px); max-height: calc(100vh - 40px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px 24px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
+.rec-dialog.wide { width: 680px; }
+.rec-dialog h2 { margin: 0 0 8px; font-size: 20px; }
+.rec-dialog h3 { margin: 18px 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.shape-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 16px 0; }
+.shape-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 10px; text-align: center; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; }
+.shape-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.shape-icon { display: block; border: 2px solid var(--text); border-radius: 4px; margin-bottom: 4px; }
+.row-end { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.music-list { display: flex; flex-direction: column; gap: 6px; }
+.music-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.music-row.active { border-color: var(--accent); }
+.check-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.jobs { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.job { display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--panel-2); border-radius: 8px; }
+.progress { flex: 1; height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.progress span { display: block; height: 100%; background: var(--accent); transition: width 0.3s; }
+.ok { color: var(--ok); }
+.bad { color: var(--bad); }
+.rec-error { position: fixed; bottom: 20px; left: 20px; z-index: 60; display: flex; gap: 12px; align-items: center; padding: 10px 14px; background: var(--panel); border: 1px solid var(--bad); border-radius: 10px; }
+.rec-dialog input[type='radio'], .rec-dialog input[type='checkbox'] { width: auto; flex: none; margin: 0; accent-color: var(--accent); }
+.rec-dialog select { width: auto; }
+.music-row > span:not(.grow) { text-align: left; }
+.music-row .muted.small { margin-left: 6px; }
+.check-row { justify-content: flex-start; }
+button:not(.ghost):not(.roster-chip) .rec-dot { background: #fff; }

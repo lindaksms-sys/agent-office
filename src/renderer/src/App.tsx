@@ -5,6 +5,7 @@ import { AgentPanel } from './components/AgentPanel'
 import { Leads } from './components/Leads'
 import { Memory } from './components/Memory'
 import { Projects } from './components/Projects'
+import { RecordButton, RecorderLayer, useRecordingBar } from './components/Recorder'
 import { Routines } from './components/Routines'
 import { ApiKeyForm, SettingsPanel } from './components/SettingsPanel'
 import { TaskBoard } from './components/TaskBoard'
@@ -32,6 +33,7 @@ export default function App() {
   const selected = useOffice((s) => s.selectedAgent)
   const select = useOffice((s) => s.select)
   const lookAt = useOffice((s) => s.lookAt)
+  const recording = useRecordingBar()
 
   useEffect(() => {
     void window.office.getSnapshot().then(setSnap)
@@ -53,7 +55,7 @@ export default function App() {
   const suggested = snap?.notes.filter((n) => n.status === 'suggested').length ?? 0
 
   return (
-    <div className="app">
+    <div className={`app ${recording ? 'recording' : ''}`}>
       <main className="stage">
         {DRAWS_3D ? (
           <Safely
@@ -96,6 +98,7 @@ export default function App() {
             <button className="roster-chip" onClick={() => lookAt('overview')} title="Back to the view of the whole office">
               Whole office
             </button>
+            <RecordButton />
           </div>
           <div className="muted small">
             {busy} working · {waiting > 0 && `${waiting} waiting for your OK in the meeting room · `}
@@ -172,6 +175,8 @@ export default function App() {
           </Safely>
         </div>
       </section>
+      {/* Fixed in place over the app, so it doesn't take a place in the layout. */}
+      <RecorderLayer />
     </div>
   )
 }

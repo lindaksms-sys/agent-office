@@ -65,7 +65,23 @@ const api: OfficeApi = {
   setApiKey: (key) => ipcRenderer.invoke('office:set-api-key', key),
   clearApiKey: () => ipcRenderer.invoke('office:clear-api-key'),
   updateSettings: (patch) => ipcRenderer.invoke('office:update-settings', patch),
-  copyText: (text) => ipcRenderer.invoke('office:copy-text', text)
+  copyText: (text) => ipcRenderer.invoke('office:copy-text', text),
+  recordStart: (shape) => ipcRenderer.invoke('office:record-start', shape),
+  recordChunk: (id, which, data, position) => ipcRenderer.invoke('office:record-chunk', id, which, data, position),
+  recordStop: (id, seconds) => ipcRenderer.invoke('office:record-stop', id, seconds),
+  recordDiscard: (id) => ipcRenderer.invoke('office:record-discard', id),
+  pickOwnMusic: (id) => ipcRenderer.invoke('office:record-pick-music', id),
+  musicPreview: (music) => ipcRenderer.invoke('office:music-preview', music),
+  makeFullVideo: (id, music) => ipcRenderer.invoke('office:make-full-video', id, music),
+  spedOverlaysClear: (id) => ipcRenderer.invoke('office:sped-overlays-clear', id),
+  spedOverlay: (id, png, seconds) => ipcRenderer.invoke('office:sped-overlay', id, png, seconds),
+  makeSpedVideo: (id, music, count) => ipcRenderer.invoke('office:make-sped-video', id, music, count),
+  showVideo: (file) => ipcRenderer.invoke('office:show-video', file),
+  onVideoProgress: (cb) => {
+    const listener = (_e: unknown, id: string, which: 'full' | 'sped', share: number) => cb(id, which, share)
+    ipcRenderer.on('office:video-progress', listener)
+    return () => ipcRenderer.removeListener('office:video-progress', listener)
+  }
 }
 
 contextBridge.exposeInMainWorld('office', api)
