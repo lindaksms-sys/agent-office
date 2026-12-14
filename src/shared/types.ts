@@ -1,3 +1,4 @@
+import type { MusicChoice, MusicId, RecordShape } from './recording'
 export type AgentId = string
 
 export type AgentActivity =
@@ -558,4 +559,27 @@ export interface OfficeApi {
   clearApiKey(): Promise<{ ok: boolean; error?: string }>
   updateSettings(patch: Partial<Omit<Settings, 'hasApiKey'>>): Promise<void>
   copyText(text: string): Promise<void>
+  /** Starts keeping a recording of the window on disk. */
+  recordStart(shape: RecordShape): Promise<{ id: string; startedAt: number }>
+  /** Writes a piece of footage at `position` in its file: the full-length video with labels, or the clean one for the sped-up version. */
+  recordChunk(id: string, which: 'full' | 'clean', data: ArrayBuffer, position: number): Promise<void>
+  /** Finishes the footage. `clean` is false when there's nothing to make a sped-up version from. */
+  recordStop(id: string, seconds: number): Promise<{ ok: boolean; clean?: boolean }>
+  /** Throws a recording away. */
+  recordDiscard(id: string): Promise<void>
+  /** Lets the user pick a music file of their own. Answers with its name, or null. */
+  pickOwnMusic(id: string): Promise<string | null>
+  /** One of the app's music tracks as a data address to play, or null. */
+  musicPreview(music: MusicId): Promise<string | null>
+  /** Makes the full-length MP4. Answers with where it was saved. */
+  makeFullVideo(id: string, music: MusicChoice): Promise<string>
+  /** Starts afresh on the pictures that go over the sped-up video. */
+  spedOverlaysClear(id: string): Promise<void>
+  /** Adds the next see-through picture (PNG) to go over the sped-up video, shown for `seconds`. */
+  spedOverlay(id: string, png: ArrayBuffer, seconds: number): Promise<void>
+  /** Makes the sped-up MP4 of `count` frames with those pictures on top. Answers with where it was saved. */
+  makeSpedVideo(id: string, music: MusicChoice, count: number): Promise<string>
+  /** Shows a made video in its folder. */
+  showVideo(file: string): Promise<void>
+  onVideoProgress(cb: (id: string, which: 'full' | 'sped', share: number) => void): () => void
 }

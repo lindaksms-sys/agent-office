@@ -26,6 +26,7 @@ import { mediaDir, projectsDir, routineKeeper, startOffice } from './office'
 import { previewShot, storeShot } from './project-files'
 import { PROJECT_LIMITS, SHOT_ENDINGS } from '@shared/projects'
 import type { Orchestrator } from './orchestrator'
+import { setUpRecorder } from './recorder'
 import { startUpCheck } from './smoke'
 import { clearApiKey, loadTrouble, officeFile, officeFolder, saveApiKey } from './store'
 import { UpdateWatch } from './updates'
@@ -97,6 +98,7 @@ app.whenReady().then(async () => {
   setHost(electronHost)
   orchestrator = await startOffice({ demo: DEMO, onChange: (snap) => win?.webContents.send('office:snapshot', snap) })
 
+  setUpRecorder(() => win)
   ipcMain.handle('office:get-snapshot', () => orchestrator.snapshot())
   ipcMain.handle('office:create-task', (_e, input: NewTaskInput) => {
     orchestrator.createTask(input)

@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readFolderFile } from './folder-files'
+import { recorderReady } from './recorder'
 
 /** How long the window gets to come up before the check gives up. */
 const GIVE_UP_MS = 90_000
@@ -47,7 +48,8 @@ async function canReadDocuments(): Promise<{ documents: boolean; documentsWhy?: 
  * side panel and the team are there, write what was seen to `file` and quit. It runs on made-up work in a
  * throwaway folder, so it never touches a real office or calls Claude. A built app that can't start, for
  * example because something it needs was left out of the installer, fails here and not on someone's computer.
- * It also reads a tiny PDF and Word document, since those readers are easy to leave out of an installer.
+ * It also reads a tiny PDF and Word document and runs ffmpeg for the video recorder, since those are easy to
+ * leave out of an installer.
  */
 export function startUpCheck(win: BrowserWindow, file: string): void {
   let over = false
@@ -78,7 +80,9 @@ export function startUpCheck(win: BrowserWindow, file: string): void {
       // Either the 3D office or the message that stands in for it counts: both mean the app is usable.
       if (seen && seen.tabs >= 6 && seen.team >= 8 && (seen.office || seen.noOffice)) {
         const docs = await canReadDocuments()
-        return finish(docs.documents, { ...seen, ...docs })
+        // The video recorder needs ffmpeg and its music, which have to be packed in beside the app.
+        const rec = recorderReady()
+        return finish(docs.documents && rec.recorder, { ...seen, ...docs, ...rec })
       }
       await new Promise((r) => setTimeout(r, 500))
     }
