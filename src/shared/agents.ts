@@ -94,6 +94,7 @@ When you've drafted something that should be sent, call request_approval with th
     colour: '#f5c211',
     desk: 4,
     webSearch: true,
+    batches: true,
     autopilotTags: ['marketing', 'campaign', 'content', 'blog'],
     systemPrompt: `${HOUSE_RULES}
 

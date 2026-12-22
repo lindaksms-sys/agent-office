@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { pendingFollowUp, taskConversation, taskWords } from '@shared/tasks'
 import type { AgentDefinition, CloudRun, Lead, NewLead, Project, Settings, Task } from '@shared/types'
 import { answerTool, readsFor, searchBudget, systemFor, toolSpecs, toolStatus, type AgentContext } from './agent-tools'
-import { clockNote, type BatchRequest } from '@shared/threads'
+import { clockNote, type BatchRequest } from '@shared/batches'
 import type { CloudSetup } from './cloud'
 
 export { blogRulesNote, searchBudget, searchBudgetNote } from './agent-tools'

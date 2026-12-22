@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { matchAgentForTags } from '@shared/agents'
 import { blogNotes } from '@shared/blog'
-import { isPictureLink } from '@shared/delivery'
+import { deliveryRoute, isPictureLink, lapsedRoute } from '@shared/delivery'
 import { cleanEdit, type EditLesson } from '@shared/edits'
 import { sameLead } from '@shared/leads'
+import { takesMedia } from '@shared/media'
 import { cleanNote, NOTES_MAX, notesFor, sameNote } from '@shared/memory'
 import { documentText, findFolder, FOLDER_LIMITS, folderLabels, folderName, isDriveRoot, listingText, type FolderEntry } from '@shared/folders'
 import { cleanProject, findShot, PROJECT_LIMITS, PROJECTS_MAX, sameProjectName } from '@shared/projects'
 import { cleanRoutine, isDue, ROUTINES_MAX, runDay, runTitle } from '@shared/routines'
 import { canFollowUp, pendingFollowUp } from '@shared/tasks'
-import { hasExpired } from '@shared/delivery'
-import { describeTime, isScheduled, LATE_MS, NothingSentError, threadsTextProblem } from '@shared/threads'
+import { describeTime, isScheduled, lacksPicture, LATE_MS, NothingSentError, platformOf, PLATFORMS, postTextProblem } from '@shared/batches'
 import { BLOG_RULES_LIMIT, CLOUD_CAPS, DEFAULT_CLOUD_CAP } from '@shared/types'
 import type {
   ApprovalExtras,
@@ -417,17 +417,41 @@ export class Orchestrator {
     const waiting = this.approvals.filter((a) => a.batch?.id === batchId && a.status === 'pending')
     if (waiting.length === 0) return { problem: 'This batch has already been decided.' }
     const now = this.now()
-    let sendAs = ''
+    const connections = this.deps.connections?.() ?? []
     if (approve) {
-      const threads = this.deps.connections?.().find((c) => c.id === 'threads' && c.connected)
-      if (!threads) return { problem: 'Connect Threads in Settings first, so there is somewhere for these to go.' }
-      if (hasExpired(threads, now)) return { problem: 'Your Threads sign-in has run out. Connect it again in Settings first.' }
-      sendAs = threads.account
+      const going = waiting.filter((a) => (a.sendAt ?? 0) > now)
+      for (const a of going) {
+        if (deliveryRoute(a, connections, now)) continue
+        const platform = platformOf(a)
+        const name = platform ? PLATFORMS[platform].name : a.channel
+        return {
+          problem: lapsedRoute(a, connections, now)
+            ? `Your ${name} sign-in has run out. Connect it again in Settings first, or leave out its posts.`
+            : `Connect ${name} in Settings first, or leave out its posts.`
+        }
+      }
+      const bare = going.filter(lacksPicture).length
+      if (bare > 0) return { problem: `${bare === 1 ? 'An Instagram post still needs' : `${bare} Instagram posts still need`} a picture link. Add it, or leave the post out.` }
+      // Those whose time has passed count too. The user can still post them by hand but never without their picture.
+      if (waiting.some((a) => a.design && !a.media && takesMedia(platformOf(a)))) return { problem: "A picture an agent designed isn't ready yet. Try approving again." }
     }
     this.approvals = this.approvals.map((a): Approval => {
       if (a.batch?.id !== batchId || a.status !== 'pending') return a
-      if (!approve) return { ...a, status: 'rejected', decidedAt: now }
-      const approved: Approval = { ...a, status: 'approved', decidedAt: now, sendAs }
+      const { design, media, ...rest } = a
+      if (!approve) {
+        // A turned-down post's pictures aren't going anywhere.
+        if (media) this.deps.dropMedia?.(a.id)
+        return { ...rest, status: 'rejected', decidedAt: now }
+      }
+      const route = deliveryRoute(a, connections, now)
+      const approved: Approval = {
+        ...rest,
+        // Once the drawing has been made into the file that's posted, that file is all that's needed.
+        ...(media ? { media } : design ? { design } : {}),
+        status: 'approved',
+        decidedAt: now,
+        ...(route ? { sendAs: route.account } : {})
+      }
       if ((a.sendAt ?? 0) > now) return approved
       // Its moment went by while the batch was waiting. The user decides whether it still makes sense.
       return { ...approved, delivery: { state: 'failed', at: now, detail: 'Its time had passed before you approved the batch, so it was left out.' } }
@@ -453,12 +477,34 @@ export class Orchestrator {
     if (!isScheduled(approval) && !(approval.status === 'approved' && approval.delivery?.state === 'failed')) return
     this.approvals = this.approvals.map((a) => {
       if (a.id !== id) return a
-      const { delivery: _gone, ...rest } = a
+      const { delivery: _gone, media: _file, design: _drawing, ...rest } = a
       return { ...rest, status: 'rejected', decidedAt: this.now() }
     })
+    if (approval.media) this.deps.dropMedia?.(id)
     this.setAgent(approval.agentId, {}, `You took a ${approval.channel} off the schedule`)
     this.persist()
     this.emit(true)
+  }
+
+  /** Sets, changes or takes off the link to the picture of a timed post that hasn't gone out yet. */
+  setPictureLink(id: string, raw: string): { ok: true } | { problem: string } {
+    const approval = this.approvals.find((a) => a.id === id)
+    if (!approval || approval.sendAt === undefined || !(approval.status === 'pending' || isScheduled(approval))) {
+      return { problem: 'This has already gone out or been turned down.' }
+    }
+    const platform = platformOf(approval)
+    if ((platform !== 'instagram' && platform !== 'threads') || approval.threads?.poll) return { problem: "A picture link can't go on this post." }
+    const url = raw.trim()
+    if (url && !isPictureLink(url)) return { problem: 'That needs to be a web address starting with https://' }
+    if (!url && platform === 'instagram' && approval.status === 'approved') return { problem: 'An Instagram post needs a picture. Give another link, or take the post off the schedule.' }
+    this.approvals = this.approvals.map((a) => {
+      if (a.id !== id) return a
+      const { imageUrl: _old, ...rest } = a
+      return url ? { ...rest, imageUrl: url } : rest
+    })
+    this.persist()
+    this.emit(true)
+    return { ok: true }
   }
 
   /**
@@ -522,8 +568,9 @@ export class Orchestrator {
       content = clean
     }
     if (content === approval.content) return { ok: true }
-    // Nobody may be looking when a timed post goes out, so one Threads would refuse is caught now.
-    const wrong = approval.sendAt !== undefined ? threadsTextProblem(content) : null
+    // Nobody may be looking when a timed post goes out, so one the platform would refuse is caught now.
+    const platform = platformOf(approval)
+    const wrong = approval.sendAt !== undefined && platform ? postTextProblem(platform, content) : null
     if (wrong) return { problem: wrong }
     const changed: Approval = { ...approval, content }
     // Back to the agent's own words means there's nothing of the user's to keep track of.
@@ -591,7 +638,7 @@ export class Orchestrator {
   setApprovalMedia(id: string, media: ApprovalMedia | null): boolean {
     const approval = this.approvals.find((a) => a.id === id)
     if (!approval) return false
-    const open = approval.status === 'pending' || (approval.status === 'approved' && approval.delivery?.state === 'failed')
+    const open = approval.status === 'pending' || isScheduled(approval) || (approval.status === 'approved' && approval.delivery?.state === 'failed')
     if (!open) return false
     this.approvals = this.approvals.map((a) => {
       if (a.id !== id) return a
@@ -1170,8 +1217,6 @@ export class Orchestrator {
                 id: randomUUID(),
                 taskId: task.id,
                 agentId: agent.id,
-                channel: 'Threads post',
-                destination: 'My Threads profile',
                 reason,
                 status: 'pending',
                 createdAt,
@@ -1179,7 +1224,7 @@ export class Orchestrator {
                 ...post
               }))
             ]
-            this.setAgent(agent.id, {}, `Asked for your OK on a batch of ${posts.length} Threads posts`)
+            this.setAgent(agent.id, {}, `Asked for your OK on a batch of ${posts.length} posts`)
             this.persist()
             this.emit(true)
           },

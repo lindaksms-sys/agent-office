@@ -155,6 +155,10 @@ app.whenReady().then(async () => {
     return 'problem' in result ? { ok: false, error: result.problem } : { ok: true }
   })
   ipcMain.handle('office:cancel-scheduled', (_e, id: string) => orchestrator.cancelScheduled(String(id)))
+  ipcMain.handle('office:set-picture-link', (_e, id: string, url: unknown) => {
+    const result = orchestrator.setPictureLink(String(id), String(url ?? ''))
+    return 'problem' in result ? { ok: false, error: result.problem } : { ok: true }
+  })
   ipcMain.handle('office:edit-approval', (_e, id: string, content: unknown) => {
     const result = orchestrator.editApproval(String(id), content === null ? null : content)
     return 'problem' in result ? { ok: false, error: result.problem } : { ok: true }

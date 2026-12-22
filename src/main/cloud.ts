@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { leadsForAgent } from '@shared/leads'
 import { taskAsOneMessage, taskWords } from '@shared/tasks'
-import { clockNote } from '@shared/threads'
+import { clockNote } from '@shared/batches'
 import type { AgentDefinition, Lead, Settings, Task, TeamNote } from '@shared/types'
 import { answerTool, readsFor, systemFor, toolSpecs, toolStatus, type AgentContext, type ToolSpec } from './agent-tools'
 import { DETACH, Detached } from './detach'

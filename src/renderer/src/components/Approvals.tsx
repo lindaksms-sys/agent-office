@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { getAgent } from '@shared/agents'
+import { isScheduled } from '@shared/batches'
 import { parseBlogDraft } from '@shared/blog'
 import { approveLabel, deliveryRoute, deliveryTarget, isPictureLink, lapsedRoute } from '@shared/delivery'
 import { designAddress } from '@shared/design'
 import { formatBytes, takesMedia, takesVideo } from '@shared/media'
-import { isScheduled } from '@shared/threads'
 import type { Approval, ConnectionId } from '@shared/types'
 import { designToPng } from '../design'
 import { EMPTY_APPROVALS, EMPTY_CONNECTIONS, useOffice } from '../store'
@@ -14,7 +14,7 @@ import { BatchCard, Schedule, ThreadsParts } from './Batches'
  * The picture or video that goes out with a post. It's either a file the user picked from this computer
  * or a picture the agent drew. The user can look at it, swap it for their own, save a copy or take it off.
  */
-function MediaRow({ approval, target, by }: { approval: Approval; target: ConnectionId | null; by: string }) {
+export function MediaRow({ approval, target, by }: { approval: Approval; target: ConnectionId | null; by: string }) {
   const media = approval.media
   // The user's own file always wins over the agent's drawing.
   const design = media ? undefined : approval.design
@@ -208,6 +208,39 @@ export function Wording({
   )
 }
 
+/** A blog post goes out as a title, an address and a search summary as well as the words. Shows exactly those. */
+export function BlogFacts({ approval, site }: { approval: Approval; site: string }) {
+  const title = useOffice((s) => s.snap?.tasks.find((t) => t.id === approval.taskId)?.title ?? '')
+  const blog = parseBlogDraft(approval.content, title)
+  return (
+    <dl className="blog-facts small">
+      <dt className="muted">Title</dt>
+      <dd>{blog.title}</dd>
+      <dt className="muted">Address</dt>
+      <dd>
+        {site}/blog/{blog.slug}
+      </dd>
+      <dt className="muted">In search results</dt>
+      <dd>
+        {blog.seoTitle}
+        <br />
+        <span className="muted">{blog.description}</span>
+      </dd>
+    </dl>
+  )
+}
+
+/** Makes the picture an agent drew into the PNG that gets posted. Gives back what went wrong, or an empty string. */
+export async function prepareDesign(approval: Approval, by: string): Promise<string> {
+  if (!approval.design || approval.media) return ''
+  try {
+    const kept = await window.office.useDesign(approval.id, await designToPng(approval.design))
+    return kept.ok ? '' : (kept.error ?? "The picture couldn't be prepared.")
+  } catch {
+    return `The picture ${by} designed couldn't be prepared. Remove it or use your own, then approve again.`
+  }
+}
+
 function ApprovalCard({ approval }: { approval: Approval }) {
   const agent = getAgent(approval.agentId)
   const task = useOffice((s) => s.snap?.tasks.find((t) => t.id === approval.taskId))
@@ -226,9 +259,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   const mayPicture = route?.id === 'threads' && approval.sendAt === undefined && !approval.threads?.poll
   const pictureOk = isPictureLink(picture) || (mayPicture && !picture.trim())
 
-  // A blog post goes out as a title, an address and a search summary as well as the words. Show exactly those.
   const isBlog = route?.id === 'website'
-  const blog = isBlog ? parseBlogDraft(approval.content, task?.title ?? '') : null
 
   // The picture the agent drew goes out with the post, unless the user attached a file of their own.
   const sendsDesign = !!route && takesMedia(route.id) && !!approval.design && !approval.media
@@ -243,15 +274,9 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   const approveAsDraft = () => window.office.decideApproval(approval.id, true, { draftOnly: true })
   const approve = async () => {
     setProblem('')
-    if (sendsDesign && approval.design) {
-      // Make the drawing into the PNG that gets posted. If that fails, nothing goes out half-done.
-      try {
-        const kept = await window.office.useDesign(approval.id, await designToPng(approval.design))
-        if (!kept.ok) return setProblem(kept.error ?? "The picture couldn't be prepared.")
-      } catch {
-        return setProblem(`The picture ${by} designed couldn't be prepared. Remove it or use your own, then approve again.`)
-      }
-    }
+    // If the picture can't be made ready, nothing goes out half-done.
+    const wrong = sendsDesign ? await prepareDesign(approval, by) : ''
+    if (wrong) return setProblem(wrong)
     if (!route) {
       await window.office.copyText(approval.content)
       setCopied(true)
@@ -298,22 +323,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
           {(needsPicture || mayPicture) && pictureBox}
           {((route && takesMedia(route.id)) || approval.design) && <MediaRow approval={approval} target={route?.id ?? null} by={by} />}
           {problem && <p className="warn small">{problem}</p>}
-          {blog && route && (
-            <dl className="blog-facts small">
-              <dt className="muted">Title</dt>
-              <dd>{blog.title}</dd>
-              <dt className="muted">Address</dt>
-              <dd>
-                {route.account}/blog/{blog.slug}
-              </dd>
-              <dt className="muted">In search results</dt>
-              <dd>
-                {blog.seoTitle}
-                <br />
-                <span className="muted">{blog.description}</span>
-              </dd>
-            </dl>
-          )}
+          {isBlog && route && <BlogFacts approval={approval} site={route.account} />}
           <div className="row">
             <button
               onClick={approve}

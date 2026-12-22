@@ -250,8 +250,9 @@ export function captionsBetween(prev: AppSnapshot | null, next: AppSnapshot, age
       const approved = before?.status === 'pending' && a.status === 'approved'
       if ((!ready && !approved) || batches.has(a.batch.id)) continue
       batches.add(a.batch.id)
-      const count = next.approvals.filter((o) => o.batch?.id === a.batch!.id && o.status === a.status).length
-      const posts = `${count} ${what}${count === 1 ? '' : 's'}`
+      const same = next.approvals.filter((o) => o.batch?.id === a.batch!.id && o.status === a.status)
+      const kind = same.every((o) => o.channel === a.channel) ? what : 'post'
+      const posts = `${same.length} ${kind}${same.length === 1 ? '' : 's'}`
       if (ready) out.push({ at, colour: def.colour, text: `${def.name} has ${posts} ready for your OK`, sub: 'Waiting in the meeting room' })
       else out.push({ at, colour: def.colour, text: `Approved: ${posts} by ${def.name}`, sub: 'Each goes out at its own time' })
       continue

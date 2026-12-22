@@ -36,7 +36,7 @@ export interface AgentDefinition {
   sendsOut?: boolean
   /** Set for agents that draw the picture for a post. See shared/design.ts. */
   designs?: boolean
-  /** Set for agents that can put up a whole batch of Threads posts, each with its own time. See shared/threads.ts. */
+  /** Set for agents that can put up a whole batch of posts, each with its own time. See shared/batches.ts. */
   batches?: boolean
 }
 
@@ -517,6 +517,8 @@ export interface OfficeApi {
   decideBatch(batchId: string, approve: boolean): Promise<{ ok: boolean; error?: string }>
   /** Stops an approved post that hasn't gone out yet, or puts aside one that missed its time or failed. */
   cancelScheduled(id: string): Promise<void>
+  /** Sets the link to the picture on a post with a set time that hasn't gone out. An empty link takes it off. */
+  setPictureLink(id: string, url: string): Promise<{ ok: boolean; error?: string }>
   /**
    * Changes the words of an item waiting for the user's OK, or of an approved one that failed to go out.
    * `null` puts back the agent's own words.

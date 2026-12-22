@@ -42,21 +42,7 @@ The sign-in lasts 60 days and renews itself while you use the app. If the app st
 
 ## A batch of posts
 
-Give Sol, the social media agent, a list of posts with dates and times, or ask for a run of new ones. For posts you've already written in a spreadsheet, save it as a CSV, share its folder ([how to](share-folders.md)) and tell Sol which file to use. Agents read the first 40,000 characters of a file, so split a longer one.
-
-The batch lands in **Approvals** as one item:
-
-1. Read through the posts. Each shows when it goes out, its words and any topic, poll or picture link. Check them against your own list. You can **Edit** the words or **Leave out** a post.
-2. Press **Approve**, once, for all of them.
-
-Approved posts then wait under **approved and waiting to go out**, and each goes out by itself at its time. Until then you can still change its words or press **Don't post**.
-
-Things to know:
-
-- **Agent Office has to be open** at the time of each post, on a computer that's awake and online. Times are your computer's clock times.
-- A post that can't go out on time is sent up to an hour late. After that it's held under **Didn't go out**, where you can post it with **Try again now** or **Leave it out**.
-- A post whose time passes before you approve the batch isn't sent.
-- Posts only go to the profile that was connected when you approved them.
+One approval can cover a whole run of posts with their own dates and times, on Threads alone or mixed with your other accounts. See [Schedule a batch of posts](schedule-posts.md).
 
 ## What a post can have
 

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { accountName, NothingSentError } from '@shared/batches'
 import { deliveryRoute, deliveryTarget, readyToDeliver } from '@shared/delivery'
 import { parseBlogDraft } from '@shared/blog'
 import { parseEmailDraft } from '@shared/email'
@@ -336,6 +337,29 @@ export async function disconnect(id: ConnectionId): Promise<void> {
   if (website) await signOutWebsite(website)
 }
 
+/** Where each platform's posts are handed over. */
+const POSTING_TO: Partial<Record<ConnectionId, string>> = {
+  linkedin: 'https://api.linkedin.com',
+  facebook: 'https://graph.facebook.com',
+  instagram: 'https://graph.facebook.com'
+}
+
+/**
+ * Makes sure the platform can be reached before a timed post is handed over. A computer that has just woken
+ * up often has no connection yet. This way it's certain that nothing went out and it's safe to try again.
+ * Threads checks for itself.
+ */
+async function checkOnline(id: ConnectionId): Promise<void> {
+  const address = id === 'website' ? secrets.website?.backendUrl : POSTING_TO[id]
+  if (!address) return
+  try {
+    // Any answer will do, even a refusal.
+    await fetch(address, { method: 'HEAD' })
+  } catch {
+    throw new NothingSentError(`Couldn't reach ${new URL(address).host}, so nothing was sent. Check your internet connection.`)
+  }
+}
+
 /** True when an approved item can go straight out through a connected account. */
 export function canDeliver(approval: Approval): boolean {
   return readyToDeliver(approval, deliveryRoute(approval, connectionStatuses()))
@@ -354,8 +378,11 @@ export async function deliver(
   const route = deliveryRoute(approval, connectionStatuses())
   // The user approved a timed post for one account. If another has been connected since, it isn't theirs to post to.
   if (approval.sendAs && route && route.account !== approval.sendAs) {
-    throw new Error(`You approved this for @${approval.sendAs}, but @${route.account} is connected now, so it wasn't posted.`)
+    throw new Error(
+      `You approved this for ${accountName(route.id, approval.sendAs)}, but ${accountName(route.id, route.account)} is connected now, so it wasn't posted.`
+    )
   }
+  if (approval.sendAt !== undefined && route) await checkOnline(route.id)
   // A file the user attached must go out with the post or not at all: never post the words without it.
   if (media && route) {
     const problem = mediaProblem(route.id, media)

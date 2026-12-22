@@ -20,7 +20,7 @@ Only what's needed to do the work you ask for, and only to the services below. Y
 
 **Anthropic (Claude).** Every task is sent to Claude using your own API key: the task's title and brief, your follow-ups, your memory notes, your projects (briefs, links and screenshot descriptions, never the screenshots), your blog rules, and your leads list for the agents that work with leads. Agents that search the web do so through Anthropic. If you choose **On Anthropic's cloud** in Settings, the work also runs on Anthropic's servers, and Anthropic keeps each task's session in your account until you delete it in the Anthropic Console. Routines on the cloud keep a schedule and an agent in your Anthropic account, and your time zone's name is sent with the schedule.
 
-**Accounts you connect.** Nothing is sent to these until you press Approve on a specific item, or on a batch of Threads posts that then go out at the times shown on them:
+**Accounts you connect.** Nothing is sent to these until you press Approve on a specific item, or on a batch of posts that then go out at the times shown on them:
 
 - Gmail: the email you approved, to the people it's addressed to.
 - LinkedIn, your Facebook Page, Instagram, Threads: the post you approved and any picture or video on it. For Instagram and Threads, Meta fetches the picture from its link. While Threads is connected, the app also contacts it now and then to renew the sign-in.

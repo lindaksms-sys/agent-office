@@ -6,7 +6,8 @@ import type { RunCallbacks } from '../src/main/runner'
 import { AGENTS } from '../src/shared/agents'
 import { deliveryTarget } from '../src/shared/delivery'
 import { captionsBetween } from '../src/shared/recording'
-import { cleanBatch, clockTime, LATE_MS, NothingSentError, readClockTime, threadsLength, type BatchRequest } from '../src/shared/threads'
+import { cleanBatch, clockTime, LATE_MS, NothingSentError, readClockTime, type BatchPost, type BatchRequest } from '../src/shared/batches'
+import { threadsLength } from '../src/shared/threads'
 import type { Approval, ConnectionStatus } from '../src/shared/types'
 
 const HOST = 'https://graph.threads.com'
@@ -115,15 +116,16 @@ describe('Threads connection', () => {
   })
 })
 
-const post = (over: Record<string, unknown> = {}) => ({ time: '2026-12-23 09:00', text: 'Hello', topic_tag: '', poll_options: [], image_url: '', ...over })
+const THREADS = { channel: 'Threads post', destination: 'My Threads profile' }
+const post = (over: Record<string, unknown> = {}) => ({ platform: 'threads', time: '2026-12-23 09:00', text: 'Hello', topic_tag: '', poll_options: [], image_url: '', ...over })
 const batchOf = (...posts: unknown[]) => cleanBatch({ name: 'January', reason: 'Why', posts }, NOW)
 
 describe('checking a batch', () => {
   it('puts the posts in time order and keeps their parts', () => {
     const batch = batchOf(post({ time: '2026-12-24 09:00', topic_tag: '#Baking', poll_options: ['Yes', 'No'] }), post({ image_url: 'https://x.example/a.jpg' })) as BatchRequest
     expect(batch.posts).toEqual([
-      { content: 'Hello', sendAt: new Date(2026, 11, 23, 9).getTime(), imageUrl: 'https://x.example/a.jpg' },
-      { content: 'Hello', sendAt: new Date(2026, 11, 24, 9).getTime(), threads: { topicTag: 'Baking', poll: ['Yes', 'No'] } }
+      { ...THREADS, content: 'Hello', sendAt: new Date(2026, 11, 23, 9).getTime(), imageUrl: 'https://x.example/a.jpg' },
+      { ...THREADS, content: 'Hello', sendAt: new Date(2026, 11, 24, 9).getTime(), threads: { topicTag: 'Baking', poll: ['Yes', 'No'] } }
     ])
   })
 
@@ -158,9 +160,10 @@ describe('checking a batch', () => {
 const AT = (day: number, hour = 9) => new Date(2026, 11, day, hour).getTime()
 
 /** An office where Sol has put up a batch of three posts, with the clock in the test's hands. */
-async function office(opts: { connected?: Partial<ConnectionStatus> | null; state?: Partial<OfficeState> } = {}) {
+async function office(opts: { connected?: Partial<ConnectionStatus> | null; state?: Partial<OfficeState>; batch?: BatchPost[] } = {}) {
   let now = NOW
   const sent: string[] = []
+  const dropped: string[] = []
   let fail: (() => Error | null) | null = null
   let connection: ConnectionStatus[] = opts.connected === null ? [] : [{ id: 'threads', connected: true, account: 'bakerco', ...opts.connected }]
   let saved: OfficeState | null = null
@@ -176,13 +179,14 @@ async function office(opts: { connected?: Partial<ConnectionStatus> | null; stat
       save: (s) => void (saved = JSON.parse(JSON.stringify(s)) as OfficeState),
       getApiKey: () => 'key',
       run: async (_k, _a, _t, _s, cb: RunCallbacks) => {
-        cb.onBatchRequest!({ name: 'January', reason: 'Why', posts: [23, 24, 25].map((d) => ({ content: `Post ${d}`, sendAt: AT(d) })) })
+        cb.onBatchRequest!({ name: 'January', reason: 'Why', posts: opts.batch ?? [23, 24, 25].map((d) => ({ ...THREADS, content: `Post ${d}`, sendAt: AT(d) })) })
         return { output: 'Done', approvalsRequested: 1 }
       },
       onChange: () => {},
       now: () => now,
       connections: () => connection,
       canDeliver: () => true,
+      dropMedia: (id) => void dropped.push(id),
       deliver: async (a) => {
         const err = fail?.()
         if (err) throw err
@@ -197,6 +201,7 @@ async function office(opts: { connected?: Partial<ConnectionStatus> | null; stat
   return {
     o,
     sent,
+    dropped,
     posts,
     batchId: posts()[0]?.batch?.id ?? '',
     at: (t: number) => void (now = t),
@@ -327,20 +332,122 @@ describe('approving a batch', () => {
   })
 })
 
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1200"><rect width="1200" height="1200" fill="#123"/></svg>'
+const PNG = { kind: 'image' as const, mime: 'image/png', name: 'a.png', size: 10, designed: true }
+
+describe('a batch for several platforms', () => {
+  const mixed = (over: Record<string, Record<string, unknown>> = {}) =>
+    cleanBatch(
+      {
+        name: 'Launch',
+        reason: 'Why',
+        posts: [
+          post({ platform: 'linkedin', time: '2026-12-23 09:00', text: 'On LinkedIn', picture: SVG, ...over.linkedin }),
+          post({ platform: 'facebook', time: '2026-12-23 10:00', text: 'On Facebook', ...over.facebook }),
+          post({ platform: 'instagram', time: '2026-12-23 11:00', text: 'On Instagram', ...over.instagram }),
+          post({ platform: 'blog', time: '2026-12-23 12:00', text: '# Bread\nDescription: How we bake.\n\nWe bake it.', ...over.blog })
+        ]
+      },
+      NOW,
+      true
+    )
+  const all: ConnectionStatus[] = (['linkedin', 'facebook', 'instagram', 'website'] as const).map((id) => ({ id, connected: true, account: `${id} account` }))
+  const mixedOffice = async () => {
+    const it = await office({ batch: (mixed() as BatchRequest).posts })
+    it.connect(all)
+    return it
+  }
+
+  it('gives every post the right place to go', () => {
+    const { posts } = mixed() as BatchRequest
+    expect(posts.map((p) => deliveryTarget(p))).toEqual(['linkedin', 'facebook', 'instagram', 'website'])
+    expect(posts[0].design).toContain('<svg')
+  })
+
+  it("holds each post to its own platform's rules", () => {
+    const wrong = mixed({
+      linkedin: { text: 'a'.repeat(3001) },
+      facebook: { topic_tag: 'Baking' },
+      instagram: { text: Array.from({ length: 31 }, (_, i) => `#t${i}`).join(' ') },
+      blog: { text: 'No title here' }
+    }) as string
+    expect(wrong).toMatch(/Post 1: .*LinkedIn allows 3000/)
+    expect(wrong).toMatch(/Post 2: Only Threads posts/)
+    expect(wrong).toMatch(/Post 3: .*31 hashtags/)
+    expect(wrong).toMatch(/Post 4: .*title on the first line/)
+    expect(mixed({ facebook: { image_url: 'https://x.example/a.png' } })).toMatch(/only works on Instagram and Threads/)
+    expect(mixed({ blog: { picture: SVG } })).toMatch(/can't go on a Website blog post/)
+    expect(mixed({ linkedin: { platform: 'tiktok' } })).toMatch(/"tiktok" isn't a platform/)
+    expect(mixed({ linkedin: { picture: '<svg><script/></svg>' } })).toMatch(/picture can't be used/)
+  })
+
+  it('goes out from one approval, each through its own account, once everything is ready', async () => {
+    const { o, sent, posts, batchId, at, connect } = await mixedOffice()
+    connect(all.filter((c) => c.id !== 'facebook'))
+    expect(o.decideBatch(batchId, true)).toMatchObject({ problem: expect.stringContaining('Connect Facebook') })
+    connect(all)
+    expect(o.decideBatch(batchId, true)).toMatchObject({ problem: expect.stringContaining('Instagram post still needs') })
+    expect(o.setPictureLink(posts()[2].id, 'not a link')).toMatchObject({ problem: expect.stringContaining('https://') })
+    expect(o.setPictureLink(posts()[2].id, ' https://x.example/a.jpg ')).toEqual({ ok: true })
+    expect(o.decideBatch(batchId, true)).toMatchObject({ problem: expect.stringContaining("isn't ready yet") })
+    expect(posts().every((p) => p.status === 'pending')).toBe(true)
+    o.setApprovalMedia(posts()[0].id, PNG)
+
+    expect(o.decideBatch(batchId, true)).toEqual({ ok: true })
+    expect(posts().map((p) => p.sendAs)).toEqual(['linkedin account', 'facebook account', 'instagram account', 'website account'])
+    expect(posts()[0]).toMatchObject({ media: { name: 'a.png' } })
+    expect(posts()[0].design).toBeUndefined()
+    expect(posts()[2].imageUrl).toBe('https://x.example/a.jpg')
+    expect(o.setPictureLink(posts()[2].id, '')).toMatchObject({ problem: expect.stringContaining('needs a picture') })
+    for (const hour of [9, 10, 11, 12]) {
+      at(AT(23, hour))
+      await o.sendDue()
+      expect(sent).toHaveLength(hour - 8)
+    }
+  })
+
+  it('leaves no pictures behind for posts that are turned down or taken off', async () => {
+    const down = await mixedOffice()
+    down.o.setApprovalMedia(down.posts()[0].id, PNG)
+    down.o.decideBatch(down.batchId, false)
+    expect(down.dropped).toEqual([down.posts()[0].id])
+    expect(down.posts()[0].design).toBeUndefined()
+
+    const off = await mixedOffice()
+    off.o.setApprovalMedia(off.posts()[0].id, PNG)
+    off.o.decideApproval(off.posts()[2].id, false)
+    off.o.decideBatch(off.batchId, true)
+    off.o.cancelScheduled(off.posts()[0].id)
+    expect(off.dropped).toEqual([off.posts()[0].id])
+    expect(off.posts()[0].media).toBeUndefined()
+  })
+
+  it('is just called posts in a recording', async () => {
+    const waiting = (await mixedOffice()).o.snapshot()
+    expect(captionsBetween({ ...waiting, approvals: [] }, waiting, AGENTS, 1).map((c) => c.text)).toEqual(['Sol has 4 posts ready for your OK'])
+  })
+})
+
 describe('the batch tool', () => {
   const social = AGENTS.find((a) => a.id === 'social')!
+  const marketing = AGENTS.find((a) => a.id === 'marketing')!
   const research = AGENTS.find((a) => a.id === 'research')!
 
-  it('is only for the social media agent', () => {
-    expect(toolSpecs(social, false).map((t) => t.name)).toContain('request_threads_batch')
-    expect(toolSpecs(research, false).map((t) => t.name)).not.toContain('request_threads_batch')
+  it('is for the agents that write posts', () => {
+    expect(toolSpecs(social, false).map((t) => t.name)).toContain('request_batch')
+    expect(toolSpecs(marketing, false).map((t) => t.name)).toContain('request_batch')
+    expect(toolSpecs(research, false).map((t) => t.name)).not.toContain('request_batch')
+    // Only an agent that draws is offered a picture.
+    const fields = (agent: typeof social) => JSON.stringify(toolSpecs(agent, false).find((t) => t.name === 'request_batch'))
+    expect(fields(social)).toContain('"picture"')
+    expect(fields(marketing)).not.toContain('"picture"')
     expect(systemFor(social, { searchLimit: 20 }, false)).toContain('word for word')
   })
 
   it('queues a good batch and sends a bad one back with the time', async () => {
     const got: BatchRequest[] = []
     const cb = { onBatchRequest: (b: BatchRequest) => void got.push(b) } as unknown as RunCallbacks
-    const ask = (agent: typeof social, time: string) => answerTool(agent, 'request_threads_batch', { name: 'x', reason: 'y', posts: [post({ time })] }, cb)
+    const ask = (agent: typeof social, time: string) => answerTool(agent, 'request_batch', { name: 'x', reason: 'y', posts: [post({ time })] }, cb)
     expect(await ask(social, '2020-01-01 09:00')).toMatchObject({ isError: true, content: expect.stringContaining("on the user's clock") })
     expect(await ask(research, '2099-01-01 09:00')).toMatchObject({ isError: true })
     expect(got).toEqual([])

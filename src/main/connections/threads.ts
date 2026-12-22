@@ -1,4 +1,5 @@
-import { NothingSentError, threadsTextProblem } from '@shared/threads'
+import { NothingSentError } from '@shared/batches'
+import { threadsTextProblem } from '@shared/threads'
 import type { ThreadsExtras } from '@shared/types'
 import { readJson, type Fetch } from './meta'
 

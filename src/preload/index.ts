@@ -37,6 +37,7 @@ const api: OfficeApi = {
   decideApproval: (id, approve, extras) => ipcRenderer.invoke('office:decide-approval', id, approve, extras),
   decideBatch: (batchId, approve) => ipcRenderer.invoke('office:decide-batch', batchId, approve),
   cancelScheduled: (id) => ipcRenderer.invoke('office:cancel-scheduled', id),
+  setPictureLink: (id, url) => ipcRenderer.invoke('office:set-picture-link', id, url),
   editApproval: (id, content) => ipcRenderer.invoke('office:edit-approval', id, content),
   retryDelivery: (id, extras) => ipcRenderer.invoke('office:retry-delivery', id, extras),
   attachMedia: (id) => ipcRenderer.invoke('office:attach-media', id),
