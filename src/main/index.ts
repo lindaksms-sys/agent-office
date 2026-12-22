@@ -150,6 +150,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('office:decide-approval', (_e, id: string, approve: boolean, extras?: ApprovalExtras) =>
     orchestrator.decideApproval(id, approve, extras)
   )
+  ipcMain.handle('office:decide-batch', (_e, batchId: string, approve: boolean) => {
+    const result = orchestrator.decideBatch(String(batchId), approve === true)
+    return 'problem' in result ? { ok: false, error: result.problem } : { ok: true }
+  })
+  ipcMain.handle('office:cancel-scheduled', (_e, id: string) => orchestrator.cancelScheduled(String(id)))
   ipcMain.handle('office:edit-approval', (_e, id: string, content: unknown) => {
     const result = orchestrator.editApproval(String(id), content === null ? null : content)
     return 'problem' in result ? { ok: false, error: result.problem } : { ok: true }

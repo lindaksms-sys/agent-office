@@ -188,7 +188,7 @@ function channelWords(channel: string): string {
   const c = channel.trim() || 'something'
   const first = c.split(/\s+/)[0]
   // A word with capitals after its first letter (LinkedIn, TikTok) or a known name keeps its capital.
-  const keep = /[A-Z]/.test(first.slice(1)) || /^(Facebook|Instagram|Gmail|Twitter|X|YouTube|Substack|Medium)$/.test(first)
+  const keep = /[A-Z]/.test(first.slice(1)) || /^(Facebook|Instagram|Gmail|Twitter|X|YouTube|Substack|Medium|Threads)$/.test(first)
   return keep ? c : lowerFirst(c)
 }
 
@@ -238,11 +238,24 @@ export function captionsBetween(prev: AppSnapshot | null, next: AppSnapshot, age
     }
   }
 
+  /** Batches that already have their label: one for the lot, not one a post. */
+  const batches = new Set<string>()
   for (const a of next.approvals) {
     const before = prev.approvals.find((p) => p.id === a.id)
     const def = agentOf(a.agentId)
     if (!def) continue
     const what = channelWords(a.channel)
+    if (a.batch) {
+      const ready = !before && a.status === 'pending'
+      const approved = before?.status === 'pending' && a.status === 'approved'
+      if ((!ready && !approved) || batches.has(a.batch.id)) continue
+      batches.add(a.batch.id)
+      const count = next.approvals.filter((o) => o.batch?.id === a.batch!.id && o.status === a.status).length
+      const posts = `${count} ${what}${count === 1 ? '' : 's'}`
+      if (ready) out.push({ at, colour: def.colour, text: `${def.name} has ${posts} ready for your OK`, sub: 'Waiting in the meeting room' })
+      else out.push({ at, colour: def.colour, text: `Approved: ${posts} by ${def.name}`, sub: 'Each goes out at its own time' })
+      continue
+    }
     if (!before && a.status === 'pending') {
       out.push({ at, colour: def.colour, text: `${def.name} has ${article(what)} ${what} ready for your OK`, sub: 'Waiting in the meeting room' })
     } else if (before?.status === 'pending' && a.status === 'approved') {

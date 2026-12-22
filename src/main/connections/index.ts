@@ -16,6 +16,7 @@ import { connectN8n, listWorkflows, workflowRuns, type N8nAccount } from './n8n'
 import { workflowsList, workflowText, type N8nWorkflow } from '@shared/n8n'
 import { connectGithub, listFiles, listRepos, readFile, readReadme, recentCommits, type GithubAccount } from './github'
 import { fileText, findRepo, reposList, repoText, type GithubRepo } from '@shared/github'
+import { connectThreads, postToThreads, renewThreads, THREADS_EXPIRED, type ThreadsAccount } from './threads'
 import { connectWebsite, needsRenewal, publishBlogPost, renewWebsite, signOutWebsite, type WebsiteAccount } from './website'
 
 /** Everything secret about connected accounts. Only ever on disk encrypted, and never sent to the window. */
@@ -24,6 +25,7 @@ interface Secrets {
   linkedin?: LinkedInAccount
   facebook?: FacebookAccount
   instagram?: InstagramAccount
+  threads?: ThreadsAccount
   website?: WebsiteAccount
   n8n?: N8nAccount
   github?: GithubAccount
@@ -87,6 +89,12 @@ export function connectionStatuses(): ConnectionStatus[] {
           }
         : {})
     },
+    {
+      id: 'threads',
+      connected: !!secrets.threads,
+      account: secrets.threads?.username ?? '',
+      ...(secrets.threads ? { expiresAt: secrets.threads.expiresAt } : {})
+    },
     { id: 'website', connected: !!secrets.website, account: secrets.website ? new URL(secrets.website.siteUrl).host : '' },
     { id: 'n8n', connected: !!secrets.n8n, account: secrets.n8n ? new URL(secrets.n8n.baseUrl).host : '' },
     { id: 'github', connected: !!secrets.github, account: secrets.github?.login ?? '' }
@@ -139,6 +147,8 @@ export async function connectAccount(id: ConnectionId, clientId: string, clientS
       ? await connectInstagramWithToken(keys, token)
       : await signInToMeta(id, (withBusiness) => connectInstagram(keys, openInBrowser, { withBusiness }))
     secrets = { ...secrets, instagram }
+  } else if (id === 'threads') {
+    secrets = { ...secrets, threads: await connectThreads(token ?? '') }
   } else {
     throw new Error("Agent Office doesn't know how to connect that yet.")
   }
@@ -279,6 +289,16 @@ async function freshWebsite(): Promise<WebsiteAccount> {
   return renewing
 }
 
+/** Renews the Threads sign-in when that's due. Call it now and then, so it doesn't run out between posts. */
+export async function keepThreadsSignedIn(): Promise<void> {
+  const saved = secrets.threads
+  const renewed = saved && (await renewThreads(saved))
+  // Only keep it if the same sign-in is still there: the user may have disconnected meanwhile.
+  if (!renewed || secrets.threads !== saved) return
+  secrets = { ...secrets, threads: renewed }
+  await save()
+}
+
 /** Picks which Page (or similar) a connection posts to, from the ones the sign-in covers. */
 export async function chooseAccount(id: ConnectionId, choice: string): Promise<void> {
   if (id === 'facebook' && secrets.facebook?.pages.some((p) => p.id === choice)) {
@@ -295,6 +315,7 @@ export async function chooseAccount(id: ConnectionId, choice: string): Promise<v
 export async function reconnectAccount(id: ConnectionId): Promise<void> {
   // The website has no saved keys to sign in with again: its password is never kept.
   if (id === 'website') throw new Error('Sign in to your website again from its card.')
+  if (id === 'threads') throw new Error('Connect Threads again from its card with a new access token.')
   if (id === 'n8n') throw new Error('Connect n8n again from its card with a new API key.')
   if (id === 'github') throw new Error('Connect GitHub again from its card with a new token.')
   const saved = secrets[id]
@@ -321,8 +342,8 @@ export function canDeliver(approval: Approval): boolean {
 }
 
 /**
- * Sends an item the user has approved. Only the orchestrator calls this, and only from the
- * user's own click on Approve. Resolves with a line saying where it went from.
+ * Sends an item the user has approved. Only the orchestrator calls this: from the user's own click on
+ * Approve, or at the time that was on a post when they approved it. Resolves with a line saying where it went from.
  */
 export async function deliver(
   approval: Approval,
@@ -331,6 +352,10 @@ export async function deliver(
   media?: MediaFile
 ): Promise<{ detail: string; link?: string; note?: string }> {
   const route = deliveryRoute(approval, connectionStatuses())
+  // The user approved a timed post for one account. If another has been connected since, it isn't theirs to post to.
+  if (approval.sendAs && route && route.account !== approval.sendAs) {
+    throw new Error(`You approved this for @${approval.sendAs}, but @${route.account} is connected now, so it wasn't posted.`)
+  }
   // A file the user attached must go out with the post or not at all: never post the words without it.
   if (media && route) {
     const problem = mediaProblem(route.id, media)
@@ -353,6 +378,10 @@ export async function deliver(
     const link = await postToInstagram(secrets.instagram, approval.content, approval.imageUrl ?? '')
     return { detail: `Posted on Instagram as @${route.account}`, ...(link ? { link } : {}) }
   }
+  if (route?.id === 'threads' && secrets.threads) {
+    const link = await postToThreads(secrets.threads, { text: approval.content, imageUrl: approval.imageUrl, ...approval.threads })
+    return { detail: `Posted on Threads as @${route.account}`, ...(link ? { link } : {}) }
+  }
   if (route?.id === 'website' && secrets.website) {
     const account = await freshWebsite()
     const result = await publishBlogPost(account, parseBlogDraft(approval.content, taskTitle), notes, { draftOnly: approval.draftOnly })
@@ -361,5 +390,6 @@ export async function deliver(
     return { detail: `Saved as a draft on ${route.account}`, note: `${why}Open your site's admin to check it and publish it.` }
   }
   if (secrets.linkedin && deliveryTarget(approval) === 'linkedin') throw new Error(LINKEDIN_EXPIRED)
+  if (secrets.threads && deliveryTarget(approval) === 'threads') throw new Error(THREADS_EXPIRED)
   throw new Error('The account this would go out through is no longer connected.')
 }

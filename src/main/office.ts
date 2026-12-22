@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { AGENTS } from '@shared/agents'
 import type { AppSnapshot } from '@shared/types'
-import { canDeliver, connectionStatuses, deliver, githubReader, initConnections, n8nReader } from './connections'
+import { canDeliver, connectionStatuses, deliver, githubReader, initConnections, keepThreadsSignedIn, n8nReader } from './connections'
 import { anthropicCloud, runTask } from './cloud'
 import { runDemoTask } from './demo'
 import { listFolder, readFolderFile } from './folder-files'
@@ -29,6 +29,8 @@ export const routineKeeper = (): RoutineKeeper | null => keeper
 const CLOCK_MS = 60_000
 /** How often it looks for work that routines started on Anthropic's cloud. */
 const LOOK_MS = 3 * 60_000
+/** How often it checks whether a sign-in should be renewed before it runs out. */
+const RENEW_MS = 12 * 60 * 60_000
 
 export interface OfficeOptions {
   /** Canned output and no API key. For development only. */
@@ -85,9 +87,17 @@ export async function startOffice(options: OfficeOptions): Promise<Orchestrator>
   const look = () => void keeper?.check().catch(() => {})
   setTimeout(() => {
     orchestrator.fireDue()
+    void orchestrator.sendDue()
     look()
   }, 3000).unref?.()
-  setInterval(() => orchestrator.fireDue(), CLOCK_MS).unref?.()
+  setInterval(() => {
+    orchestrator.fireDue()
+    void orchestrator.sendDue()
+  }, CLOCK_MS).unref?.()
+  // Approved Threads posts can be weeks away, so the sign-in is kept fresh even when nothing is posted.
+  const renew = () => void keepThreadsSignedIn().catch(() => {})
+  renew()
+  setInterval(renew, RENEW_MS).unref?.()
   setInterval(look, LOOK_MS).unref?.()
   // Files left behind by tasks deleted or posts decided while the office was closed.
   pruneMedia(

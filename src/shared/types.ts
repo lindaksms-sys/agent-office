@@ -36,6 +36,8 @@ export interface AgentDefinition {
   sendsOut?: boolean
   /** Set for agents that draw the picture for a post. See shared/design.ts. */
   designs?: boolean
+  /** Set for agents that can put up a whole batch of Threads posts, each with its own time. See shared/threads.ts. */
+  batches?: boolean
 }
 
 export type TaskStatus = 'backlog' | 'in-progress' | 'awaiting-approval' | 'done' | 'failed'
@@ -133,6 +135,22 @@ export interface Approval {
    * PNG and becomes the media when the user approves, unless they attached a file of their own.
    */
   design?: string
+  /** The batch this belongs to, when the agent put up several posts to be approved together. */
+  batch?: { id: string; name: string }
+  /** When an approved post goes out by itself. Missing for anything that goes out the moment it's approved. */
+  sendAt?: number
+  /** The account the user approved a timed post for. It won't go out through any other. */
+  sendAs?: string
+  /** What goes with a Threads post besides its words and picture. */
+  threads?: ThreadsExtras
+}
+
+/** The parts of a Threads post that aren't words or a picture. */
+export interface ThreadsExtras {
+  /** The one topic Threads files the post under, without a #. */
+  topicTag?: string
+  /** 2 to 4 answers people can vote for. The post's words are the question. */
+  poll?: string[]
 }
 
 /** What the app knows about a file attached to an approval. Never the file's path or contents. */
@@ -175,7 +193,7 @@ export interface Delivery {
   note?: string
 }
 
-export type ConnectionId = 'gmail' | 'linkedin' | 'facebook' | 'instagram' | 'website' | 'n8n' | 'github'
+export type ConnectionId = 'gmail' | 'linkedin' | 'facebook' | 'instagram' | 'threads' | 'website' | 'n8n' | 'github'
 
 /** What the user types to connect their website's blog. The password is used once to sign in and never kept. */
 export interface WebsiteDetails {
@@ -495,6 +513,10 @@ export interface OfficeApi {
   /** A screenshot as a data: address to show, or null when it's gone. */
   projectShotPreview(projectId: string, shotId: string): Promise<string | null>
   decideApproval(id: string, approve: boolean, extras?: ApprovalExtras): Promise<void>
+  /** Approves or turns down every post of a batch that's still waiting. Approved ones go out by themselves at their times. */
+  decideBatch(batchId: string, approve: boolean): Promise<{ ok: boolean; error?: string }>
+  /** Stops an approved post that hasn't gone out yet, or puts aside one that missed its time or failed. */
+  cancelScheduled(id: string): Promise<void>
   /**
    * Changes the words of an item waiting for the user's OK, or of an approved one that failed to go out.
    * `null` puts back the agent's own words.
@@ -520,6 +542,7 @@ export interface OfficeApi {
    * Opens the browser to sign in to an account with the user's own keys for that service. Where a
    * service offers it, a sign-in the user made on the service's own site can be passed as `token` instead.
    * Instagram uses the same kind of keys as a Facebook Page: leave both empty to reuse the Page's.
+   * Threads only takes a `token`.
    */
   connect(id: ConnectionId, clientId: string, clientSecret: string, token?: string): Promise<{ ok: boolean; error?: string }>
   /** Connects the user's own n8n with an API key they made there, so agents can read their workflows. */

@@ -431,6 +431,76 @@ function InstagramConnection() {
   )
 }
 
+function ThreadsConnection() {
+  const threads = useConnection('threads')
+
+  if (threads?.connected) {
+    const lapsed = (threads.expiresAt ?? Infinity) <= Date.now()
+    return (
+      <div className="connection">
+        <div className="connection-head">
+          <strong>Threads</strong>
+          <span className={`pill ${lapsed ? 'rejected' : 'approved'}`}>
+            {lapsed ? 'Sign-in has run out' : `Connected as @${threads.account}`}
+          </span>
+        </div>
+        <p className="muted small">
+          Threads posts you approve are published on this profile. When you approve a batch, each post goes out by
+          itself at its own time, as long as Agent Office is open.
+        </p>
+        <p className={`small ${lapsed ? 'warn' : 'muted'}`}>
+          {lapsed
+            ? 'Disconnect, then connect again with a new access token.'
+            : `This sign-in lasts until ${day(threads.expiresAt ?? 0)} and renews itself while you use the app.`}
+        </p>
+        <button className="ghost danger" onClick={() => window.office.disconnect('threads')}>
+          Disconnect Threads
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="connection">
+      <div className="connection-head">
+        <strong>Threads</strong>
+        <span className="pill">Not connected</span>
+      </div>
+      <p className="muted small">
+        Connect Threads and the posts you approve are published on your profile, one at a time or as a whole batch with
+        set times. You need a free Meta app, which takes about ten minutes, once.
+      </p>
+      <ol className="steps small">
+        <li>
+          On <Link href="https://developers.facebook.com/apps/">Meta for Developers</Link>, create an app with the use
+          case "Access the Threads API".
+        </li>
+        <li>
+          Customise that use case and add the permission <code>threads_content_publish</code> beside{' '}
+          <code>threads_basic</code>.
+        </li>
+        <li>
+          Under App roles, add your own profile as a Threads Tester. Then accept the invitation in Threads, under
+          Settings, Account, Website permissions.
+        </li>
+        <li>Back in the use case's settings, use the User Token Generator to make an access token and paste it here.</li>
+      </ol>
+      <p className="muted small">
+        <Link href={`${DOCS}/connect-threads.md`}>Step by step guide</Link>
+      </p>
+      <KeyForm
+        id="threads"
+        savedKeys
+        idPlaceholder=""
+        secretPlaceholder=""
+        button="Connect Threads"
+        tokenPlaceholder="Threads access token"
+        tokenButton="Connect Threads"
+      />
+    </div>
+  )
+}
+
 /** The user's own rules for blog posts. Agents are given them, so posts arrive in the shape the site accepts. */
 function BlogRules() {
   const saved = useOffice((s) => s.snap?.settings.blogRules ?? '')
@@ -747,6 +817,7 @@ export function Connections() {
       <LinkedInConnection />
       <FacebookConnection />
       <InstagramConnection />
+      <ThreadsConnection />
       <WebsiteConnection />
       <N8nConnection />
       <GithubConnection />

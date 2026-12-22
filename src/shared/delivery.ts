@@ -53,6 +53,10 @@ export function deliveryTarget(approval: Item): ConnectionId | null {
   ) {
     return 'instagram'
   }
+  // A post on the user's own Threads profile. Replies and messages are for the user to send.
+  if (/\bthreads\b/.test(channel) && /\bpost\b/.test(channel) && !/\b(message|dm|comment|reply|story|ad|advert|video|carousel)\b/.test(channel)) {
+    return 'threads'
+  }
   // A finished article for the user's own site. Not a comment, an outline or a piece for someone else's site.
   if (
     /\bblog\b/.test(channel) &&
@@ -96,6 +100,12 @@ export function approveLabel(route: ConnectionStatus): { label: string; hint: st
     return {
       label: `Approve and post to @${route.account} on Instagram`,
       hint: `Posts the picture and this caption on @${route.account} straight away`
+    }
+  }
+  if (route.id === 'threads') {
+    return {
+      label: `Approve and post to Threads as @${route.account}`,
+      hint: `Posts it on @${route.account} straight away, where anyone can see it`
     }
   }
   if (route.id === 'website') {

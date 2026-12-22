@@ -9,6 +9,8 @@ import { documentText, findFolder, FOLDER_LIMITS, folderLabels, folderName, isDr
 import { cleanProject, findShot, PROJECT_LIMITS, PROJECTS_MAX, sameProjectName } from '@shared/projects'
 import { cleanRoutine, isDue, ROUTINES_MAX, runDay, runTitle } from '@shared/routines'
 import { canFollowUp, pendingFollowUp } from '@shared/tasks'
+import { hasExpired } from '@shared/delivery'
+import { describeTime, isScheduled, LATE_MS, NothingSentError, threadsTextProblem } from '@shared/threads'
 import { BLOG_RULES_LIMIT, CLOUD_CAPS, DEFAULT_CLOUD_CAP } from '@shared/types'
 import type {
   ApprovalExtras,
@@ -158,6 +160,8 @@ export class Orchestrator {
   private runtime = new Map<string, AgentRuntimeState>()
   private running = new Map<string, AbortController>()
   private emitTimer: ReturnType<typeof setTimeout> | null = null
+  /** True while approved posts whose time has come are being sent, so two rounds never overlap. */
+  private sendingDue = false
 
   constructor(private deps: OrchestratorDeps) {
     const state = deps.load()
@@ -376,6 +380,8 @@ export class Orchestrator {
       ...(approve ? pictureFrom(extras) : {}),
       ...(approve && extras?.draftOnly === true ? { draftOnly: true } : {})
     }
+    // A post with a set time is approved with its batch, never sent straight off.
+    if (approve && approval.sendAt !== undefined) return
     // A turned-down post's picture or video isn't going anywhere.
     if (!approve && approval.media) {
       delete approval.media
@@ -389,16 +395,101 @@ export class Orchestrator {
       this.isFree(approval.agentId) ? { status: this.idleStatus(approval.agentId) } : {},
       approve ? `You approved the ${approval.channel.toLowerCase()}` : `You turned down the ${approval.channel.toLowerCase()}`
     )
-    // A task is done once every approval it raised has been decided.
-    const stillPending = this.approvals.some((a) => a.taskId === approval.taskId && a.status === 'pending')
-    const task = this.tasks.find((t) => t.id === approval.taskId)
-    if (task && task.status === 'awaiting-approval' && !stillPending) {
-      this.updateTask(task.id, { status: 'done' })
-    }
+    this.settleTask(approval.taskId)
     this.persist()
     this.emit(true)
     if (approve && this.deps.canDeliver?.(approval)) void this.send(id)
     if (approve) this.learn(id)
+  }
+
+  /** A task is done once every approval it raised has been decided. */
+  private settleTask(taskId: string): void {
+    const stillPending = this.approvals.some((a) => a.taskId === taskId && a.status === 'pending')
+    const task = this.tasks.find((t) => t.id === taskId)
+    if (task && task.status === 'awaiting-approval' && !stillPending) this.updateTask(task.id, { status: 'done' })
+  }
+
+  /**
+   * The user's one yes or no to a whole batch of posts. Approved posts wait for their times, and then
+   * `sendDue` sends them. Posts already turned down one by one stay that way.
+   */
+  decideBatch(batchId: string, approve: boolean): { ok: true } | { problem: string } {
+    const waiting = this.approvals.filter((a) => a.batch?.id === batchId && a.status === 'pending')
+    if (waiting.length === 0) return { problem: 'This batch has already been decided.' }
+    const now = this.now()
+    let sendAs = ''
+    if (approve) {
+      const threads = this.deps.connections?.().find((c) => c.id === 'threads' && c.connected)
+      if (!threads) return { problem: 'Connect Threads in Settings first, so there is somewhere for these to go.' }
+      if (hasExpired(threads, now)) return { problem: 'Your Threads sign-in has run out. Connect it again in Settings first.' }
+      sendAs = threads.account
+    }
+    this.approvals = this.approvals.map((a): Approval => {
+      if (a.batch?.id !== batchId || a.status !== 'pending') return a
+      if (!approve) return { ...a, status: 'rejected', decidedAt: now }
+      const approved: Approval = { ...a, status: 'approved', decidedAt: now, sendAs }
+      if ((a.sendAt ?? 0) > now) return approved
+      // Its moment went by while the batch was waiting. The user decides whether it still makes sense.
+      return { ...approved, delivery: { state: 'failed', at: now, detail: 'Its time had passed before you approved the batch, so it was left out.' } }
+    })
+    const { agentId, taskId } = waiting[0]
+    const posts = `${waiting.length} ${waiting.length === 1 ? 'post' : 'posts'}`
+    this.setAgent(
+      agentId,
+      this.isFree(agentId) ? { status: this.idleStatus(agentId) } : {},
+      approve ? `You approved a batch of ${posts}` : `You turned down a batch of ${posts}`
+    )
+    this.settleTask(taskId)
+    this.persist()
+    this.emit(true)
+    if (approve) for (const a of waiting) this.learn(a.id)
+    return { ok: true }
+  }
+
+  /** The user's "don't post this one": an approved post still waiting for its time, or one that missed it or failed. */
+  cancelScheduled(id: string): void {
+    const approval = this.approvals.find((a) => a.id === id)
+    if (!approval || approval.sendAt === undefined) return
+    if (!isScheduled(approval) && !(approval.status === 'approved' && approval.delivery?.state === 'failed')) return
+    this.approvals = this.approvals.map((a) => {
+      if (a.id !== id) return a
+      const { delivery: _gone, ...rest } = a
+      return { ...rest, status: 'rejected', decidedAt: this.now() }
+    })
+    this.setAgent(approval.agentId, {}, `You took a ${approval.channel} off the schedule`)
+    this.persist()
+    this.emit(true)
+  }
+
+  /**
+   * Sends every approved post whose time has come, one after another. Call it every minute or so. One that's
+   * more than an hour late, because the computer was off or the app was closed, isn't sent: the user is told
+   * and can still post it themselves.
+   */
+  async sendDue(): Promise<void> {
+    if (this.sendingDue) return
+    this.sendingDue = true
+    try {
+      const due = this.approvals
+        .filter((a) => isScheduled(a) && a.sendAt! <= this.now())
+        .sort((a, b) => a.sendAt! - b.sendAt!)
+        .map((a) => a.id)
+      for (const id of due) {
+        // Looked up afresh, because the user may have taken it off the schedule while an earlier one was going out.
+        const approval = this.approvals.find((a) => a.id === id)
+        if (!approval || !isScheduled(approval)) continue
+        if (this.now() - approval.sendAt! > LATE_MS) {
+          this.setDelivery(id, 'failed', `This was due ${describeTime(approval.sendAt!, this.now())}, and it couldn't go out within an hour of that. Try again posts it now.`)
+          this.setAgent(approval.agentId, {}, `A ${approval.channel} missed its time`)
+          this.persist()
+          this.emit(true)
+          continue
+        }
+        await this.send(id)
+      }
+    } finally {
+      this.sendingDue = false
+    }
   }
 
   /** Has another go at sending an approved item that didn't go out. */
@@ -419,7 +510,7 @@ export class Orchestrator {
    */
   editApproval(id: string, raw: unknown): { ok: true } | { problem: string } {
     const approval = this.approvals.find((a) => a.id === id)
-    const open = approval && (approval.status === 'pending' || (approval.status === 'approved' && approval.delivery?.state === 'failed'))
+    const open = approval && (approval.status === 'pending' || isScheduled(approval) || (approval.status === 'approved' && approval.delivery?.state === 'failed'))
     if (!approval || !open) return { problem: 'This has already gone out or been turned down, so it can no longer be changed.' }
     const original = approval.original ?? approval.content
     let content: string
@@ -431,6 +522,9 @@ export class Orchestrator {
       content = clean
     }
     if (content === approval.content) return { ok: true }
+    // Nobody may be looking when a timed post goes out, so one Threads would refuse is caught now.
+    const wrong = approval.sendAt !== undefined ? threadsTextProblem(content) : null
+    if (wrong) return { problem: wrong }
     const changed: Approval = { ...approval, content }
     // Back to the agent's own words means there's nothing of the user's to keep track of.
     if (content === original) {
@@ -533,7 +627,8 @@ export class Orchestrator {
 
   /**
    * Sends one approved item through a connected account. This is the only place anything leaves
-   * the app, and it's only reached from the user's own Approve or Try again.
+   * the app. It's only reached from the user's own Approve or Try again, or from `sendDue` at the time
+   * that was on a post when the user approved it.
    */
   private async send(id: string): Promise<void> {
     const approval = this.approvals.find((a) => a.id === id)
@@ -563,6 +658,19 @@ export class Orchestrator {
       )
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
+      // Nothing went out and it isn't too late, for example because the computer has only just woken up. Leave it
+      // on the schedule, and the next round has another go.
+      if (err instanceof NothingSentError && approval.sendAt !== undefined && this.now() - approval.sendAt <= LATE_MS) {
+        this.approvals = this.approvals.map((a) => {
+          if (a.id !== id) return a
+          const { delivery: _notYet, ...rest } = a
+          return rest
+        })
+        this.setAgent(approval.agentId, {}, `The ${what} hasn't gone out yet and will be tried again: ${message}`)
+        this.persist()
+        this.emit(true)
+        return
+      }
       this.setDelivery(id, 'failed', message)
       this.setAgent(approval.agentId, {}, `The ${what} to ${approval.destination} didn't go out: ${message}`)
     }
@@ -1052,6 +1160,28 @@ export class Orchestrator {
             this.persist()
             this.emit(true)
             return approval.id
+          },
+          onBatchRequest: ({ name, reason, posts }) => {
+            const batch = { id: randomUUID(), name }
+            const createdAt = this.now()
+            this.approvals = [
+              ...this.approvals,
+              ...posts.map((post): Approval => ({
+                id: randomUUID(),
+                taskId: task.id,
+                agentId: agent.id,
+                channel: 'Threads post',
+                destination: 'My Threads profile',
+                reason,
+                status: 'pending',
+                createdAt,
+                batch,
+                ...post
+              }))
+            ]
+            this.setAgent(agent.id, {}, `Asked for your OK on a batch of ${posts.length} Threads posts`)
+            this.persist()
+            this.emit(true)
           },
           onSaveLead: (found) => {
             if (this.leads.some((l) => sameLead(l, found))) return { saved: false, total: this.leads.length }
