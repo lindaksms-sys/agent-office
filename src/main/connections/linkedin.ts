@@ -1,3 +1,4 @@
+import { POST_LIMITS } from '@shared/batches'
 import { requestAuthCode, type AuthRequest } from './oauth'
 
 const AUTH_URL = 'https://www.linkedin.com/oauth/v2/authorization'
@@ -18,7 +19,7 @@ export const LINKEDIN_REDIRECT_URL = `http://${LINKEDIN_REDIRECT.host}:${LINKEDI
 export const LINKEDIN_SCOPES = ['openid', 'profile', 'w_member_social']
 
 /** LinkedIn's own limit on the length of a post. */
-export const LINKEDIN_POST_LIMIT = 3000
+export const LINKEDIN_POST_LIMIT = POST_LIMITS.linkedin
 
 /** What's kept (encrypted) for a connected LinkedIn profile. */
 export interface LinkedInAccount {

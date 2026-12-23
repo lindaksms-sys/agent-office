@@ -1,3 +1,5 @@
+import senderScript from 'virtual:sender'
+import { clearSender, SenderTaken, setUpSender } from './sender'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { copyFileSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -150,10 +152,20 @@ app.whenReady().then(async () => {
   ipcMain.handle('office:decide-approval', (_e, id: string, approve: boolean, extras?: ApprovalExtras) =>
     orchestrator.decideApproval(id, approve, extras)
   )
-  ipcMain.handle('office:edit-approval', (_e, id: string, content: unknown) => {
-    const result = orchestrator.editApproval(String(id), content === null ? null : content)
+  /** An answer for the window: what went wrong, or that nothing did. */
+  const said = (result: unknown) =>
+    result && typeof result === 'object' && 'problem' in result ? { ok: false, error: String(result.problem) } : { ok: true }
+  ipcMain.handle('office:decide-batch', (_e, batchId: string, approve: boolean) => {
+    const result = orchestrator.decideBatch(String(batchId), approve === true)
     return 'problem' in result ? { ok: false, error: result.problem } : { ok: true }
   })
+  ipcMain.handle('office:cancel-scheduled', async (_e, id: string) => said(await orchestrator.changePost(String(id), () => orchestrator.cancelScheduled(String(id)))))
+  ipcMain.handle('office:set-picture-link', async (_e, id: string, url: unknown) =>
+    said(await orchestrator.changePost(String(id), () => orchestrator.setPictureLink(String(id), String(url ?? ''))))
+  )
+  ipcMain.handle('office:edit-approval', async (_e, id: string, content: unknown) =>
+    said(await orchestrator.changePost(String(id), () => orchestrator.editApproval(String(id), content === null ? null : content)))
+  )
   ipcMain.handle('office:retry-delivery', (_e, id: string, extras?: ApprovalExtras) => orchestrator.retryDelivery(id, extras))
   ipcMain.handle('office:add-note', (_e, text: string, about: string) => {
     const result = orchestrator.addNote(text, String(about))
@@ -213,19 +225,23 @@ app.whenReady().then(async () => {
     }
     const { canceled, filePaths } = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
     if (canceled || !filePaths[0]) return null
-    try {
-      const media = storeMedia(mediaDir(), approval.id, filePaths[0], target)
-      if (!orchestrator.setApprovalMedia(approval.id, media)) {
+    const attach = () => {
+      try {
+        const media = storeMedia(mediaDir(), approval.id, filePaths[0], target)
+        if (orchestrator.setApprovalMedia(approval.id, media)) return { ok: true }
         deleteMedia(mediaDir(), approval.id)
-        return { ok: false, error: 'This has already gone out or been turned down.' }
+        return { problem: 'This has already gone out or been turned down.' }
+      } catch (err) {
+        return { problem: err instanceof Error ? err.message : String(err) }
       }
-      return { ok: true }
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
+    return said(await orchestrator.changePost(approval.id, attach))
   })
-  ipcMain.handle('office:remove-media', (_e, id: string) => {
-    if (orchestrator.setApprovalMedia(String(id), null)) deleteMedia(mediaDir(), String(id))
+  ipcMain.handle('office:remove-media', async (_e, id: string) => {
+    const remove = () => {
+      if (orchestrator.setApprovalMedia(String(id), null)) deleteMedia(mediaDir(), String(id))
+    }
+    return said(await orchestrator.changePost(String(id), remove))
   })
   ipcMain.handle('office:media-preview', (_e, id: string) => {
     const approval = orchestrator.snapshot().approvals.find((a) => a.id === String(id))
@@ -277,6 +293,8 @@ app.whenReady().then(async () => {
     try {
       await work()
       orchestrator.refresh()
+      // A new sign-in may be one the sender has been waiting for.
+      void orchestrator.syncHeld()
       win?.focus()
       return { ok: true }
     } catch (err) {
@@ -289,6 +307,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('office:choose-account', async (_e, id: ConnectionId, choice: string) => {
     await chooseAccount(id, String(choice))
     orchestrator.refresh()
+    void orchestrator.syncHeld()
   })
   ipcMain.handle('office:connect-n8n', (_e, details: { url?: unknown; apiKey?: unknown }) =>
     signIn(() => connectN8nAccount({ url: String(details?.url ?? ''), apiKey: String(details?.apiKey ?? '') }))
@@ -333,10 +352,29 @@ app.whenReady().then(async () => {
       })
     )
   )
+  ipcMain.handle('office:set-up-sender', async (_e, token: unknown, replace: unknown) => {
+    try {
+      await setUpSender(String(token ?? ''), senderScript, replace === true)
+      await orchestrator.syncHeld()
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err), taken: err instanceof SenderTaken }
+    }
+  })
+  ipcMain.handle('office:stop-sender', async (_e, gone: unknown) => {
+    try {
+      await orchestrator.stopSender(() => clearSender(gone === true), gone === true)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  ipcMain.handle('office:check-sender', () => orchestrator.syncHeld())
   ipcMain.handle('office:reconnect', (_e, id: ConnectionId) => signIn(() => reconnectAccount(id)))
   ipcMain.handle('office:disconnect', async (_e, id: ConnectionId) => {
     await disconnect(id)
     orchestrator.refresh()
+    void orchestrator.syncHeld()
   })
   ipcMain.handle('office:add-routine', (_e, input: NewRoutineInput) => {
     const result = orchestrator.addRoutine(input)

@@ -236,7 +236,7 @@ describe('a task on Anthropic\'s cloud', () => {
     await go(cloud, LEO, task({ assignee: 'leadgen' }))
     await go(cloud, SOL)
     expect(cloud.sessions[0].tools.map((tool) => tool.name)).toEqual(['request_approval', 'list_leads', 'save_lead', 'remember'])
-    expect(cloud.sessions[1].tools.map((tool) => tool.name)).toEqual(['request_approval', 'remember'])
+    expect(cloud.sessions[1].tools.map((tool) => tool.name)).toEqual(['request_approval', 'request_batch', 'remember'])
     expect(cloud.sessions[1].tools[0].input_schema.required).toContain('picture')
     expect(cloud.sessions[1].webSearch).toBe(!!SOL.webSearch)
   })

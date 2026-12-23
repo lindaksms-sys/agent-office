@@ -1,4 +1,6 @@
 import type { MusicChoice, MusicId, RecordShape } from './recording'
+import type { SenderStatus } from './sender'
+
 export type AgentId = string
 
 export type AgentActivity =
@@ -36,6 +38,8 @@ export interface AgentDefinition {
   sendsOut?: boolean
   /** Set for agents that draw the picture for a post. See shared/design.ts. */
   designs?: boolean
+  /** Set for agents that can put up a whole batch of posts, each with its own time. See shared/batches.ts. */
+  batches?: boolean
 }
 
 export type TaskStatus = 'backlog' | 'in-progress' | 'awaiting-approval' | 'done' | 'failed'
@@ -133,6 +137,27 @@ export interface Approval {
    * PNG and becomes the media when the user approves, unless they attached a file of their own.
    */
   design?: string
+  /** The batch this belongs to, when the agent put up several posts to be approved together. */
+  batch?: { id: string; name: string }
+  /** When an approved post goes out by itself. Missing for anything that goes out the moment it's approved. */
+  sendAt?: number
+  /**
+   * Set while the sender in the user's Cloudflare account has a timed post, so it's never sent from here too.
+   * `going` means it's been handed over but the sender hasn't said it arrived.
+   */
+  held?: 'going' | 'held'
+  /** The account the user approved a timed post for. It won't go out through any other. */
+  sendAs?: string
+  /** What goes with a Threads post besides its words and picture. */
+  threads?: ThreadsExtras
+}
+
+/** The parts of a Threads post that aren't words or a picture. */
+export interface ThreadsExtras {
+  /** The one topic Threads files the post under, without a #. */
+  topicTag?: string
+  /** 2 to 4 answers people can vote for. The post's words are the question. */
+  poll?: string[]
 }
 
 /** What the app knows about a file attached to an approval. Never the file's path or contents. */
@@ -175,7 +200,7 @@ export interface Delivery {
   note?: string
 }
 
-export type ConnectionId = 'gmail' | 'linkedin' | 'facebook' | 'instagram' | 'website' | 'n8n' | 'github'
+export type ConnectionId = 'gmail' | 'linkedin' | 'facebook' | 'instagram' | 'threads' | 'website' | 'n8n' | 'github'
 
 /** What the user types to connect their website's blog. The password is used once to sign in and never kept. */
 export interface WebsiteDetails {
@@ -442,6 +467,8 @@ export interface AppSnapshot {
   /** Folders on this computer that agents may read. */
   folders: SharedFolder[]
   connections: ConnectionStatus[]
+  /** What sends timed posts while the computer is off. Null until the user has set it up. */
+  sender: SenderStatus | null
   settings: Settings
 }
 
@@ -495,6 +522,12 @@ export interface OfficeApi {
   /** A screenshot as a data: address to show, or null when it's gone. */
   projectShotPreview(projectId: string, shotId: string): Promise<string | null>
   decideApproval(id: string, approve: boolean, extras?: ApprovalExtras): Promise<void>
+  /** Approves or turns down every post of a batch that's still waiting. Approved ones go out by themselves at their times. */
+  decideBatch(batchId: string, approve: boolean): Promise<{ ok: boolean; error?: string }>
+  /** Stops an approved post that hasn't gone out yet, or puts aside one that missed its time or failed. */
+  cancelScheduled(id: string): Promise<{ ok: boolean; error?: string }>
+  /** Sets the link to the picture on a post with a set time that hasn't gone out. An empty link takes it off. */
+  setPictureLink(id: string, url: string): Promise<{ ok: boolean; error?: string }>
   /**
    * Changes the words of an item waiting for the user's OK, or of an approved one that failed to go out.
    * `null` puts back the agent's own words.
@@ -507,7 +540,7 @@ export interface OfficeApi {
    * Resolves with null when they closed the file picker without choosing.
    */
   attachMedia(approvalId: string): Promise<{ ok: boolean; error?: string } | null>
-  removeMedia(approvalId: string): Promise<void>
+  removeMedia(approvalId: string): Promise<{ ok: boolean; error?: string }>
   /** The attached picture as a data: address to show, or null for a video or when there isn't one. */
   mediaPreview(approvalId: string): Promise<string | null>
   /** Makes the agent's picture, already turned into a PNG by the window, the file that goes out with the post. */
@@ -520,6 +553,7 @@ export interface OfficeApi {
    * Opens the browser to sign in to an account with the user's own keys for that service. Where a
    * service offers it, a sign-in the user made on the service's own site can be passed as `token` instead.
    * Instagram uses the same kind of keys as a Facebook Page: leave both empty to reuse the Page's.
+   * Threads only takes a `token`.
    */
   connect(id: ConnectionId, clientId: string, clientSecret: string, token?: string): Promise<{ ok: boolean; error?: string }>
   /** Connects the user's own n8n with an API key they made there, so agents can read their workflows. */
@@ -536,6 +570,15 @@ export interface OfficeApi {
   githubRepos(): Promise<{ ok: boolean; repos: { id: string; description: string; private: boolean }[]; error?: string }>
   /** Signs in to the user's website as its admin, so approved blog posts can be put on it. */
   connectWebsite(details: WebsiteDetails): Promise<{ ok: boolean; error?: string }>
+  /**
+   * Puts the sender in the user's own Cloudflare account, or brings the one there up to date. The token is used
+   * once and not kept. `taken` means another copy of the app set one up there: ask before passing `replace`.
+   */
+  setUpSender(token: string, replace: boolean): Promise<{ ok: boolean; error?: string; taken?: boolean }>
+  /** Empties the sender and brings its posts back to this computer. `gone` is for one the user has deleted themselves. */
+  stopSender(gone: boolean): Promise<{ ok: boolean; error?: string }>
+  /** Asks the sender how its posts are getting on. */
+  checkSender(): Promise<void>
   /** Signs in again with the keys already saved, for sign-ins that run out. */
   reconnect(id: ConnectionId): Promise<{ ok: boolean; error?: string }>
   disconnect(id: ConnectionId): Promise<void>

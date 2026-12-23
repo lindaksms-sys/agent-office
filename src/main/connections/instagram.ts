@@ -1,3 +1,4 @@
+import { POST_LIMITS } from '@shared/batches'
 import type { AuthRequest } from './oauth'
 import {
   checkKeys,
@@ -20,8 +21,8 @@ import {
 export const INSTAGRAM_SCOPES = ['pages_show_list', 'pages_read_engagement', 'instagram_basic', 'instagram_content_publish']
 
 /** Instagram's own limits on a caption. */
-export const INSTAGRAM_CAPTION_LIMIT = 2200
-export const INSTAGRAM_HASHTAG_LIMIT = 30
+export const INSTAGRAM_CAPTION_LIMIT = POST_LIMITS.instagram
+export const INSTAGRAM_HASHTAG_LIMIT = POST_LIMITS.hashtags
 
 export interface InstagramProfile {
   /** The Instagram account's ID, not its @name. */

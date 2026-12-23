@@ -18,7 +18,7 @@ export const FOLDER_LIMITS = {
   /** The biggest file read, in bytes. */
   fileBytes: 15 * 1024 * 1024,
   /** The most of a file passed on, in characters. */
-  fileChars: 20000,
+  fileChars: 40000,
   /** The most PDF pages read. */
   pdfPages: 60
 } as const

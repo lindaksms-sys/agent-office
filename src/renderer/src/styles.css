@@ -143,6 +143,14 @@ textarea { resize: vertical; }
 .approval .wording .small-row { gap: 6px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
 .approval .wording .small-row button { padding: 3px 10px; font-size: 12px; }
 .pill.edited { background: #2b2540; color: #cbb8ff; }
+.timed-posts { list-style: none; margin: 10px 0; padding: 0; max-height: 460px; overflow-y: auto; }
+.timed-post { border-top: 1px solid var(--line); padding: 10px 8px 10px 0; }
+.timed-post .approval-head { align-items: center; gap: 8px; }
+.timed-post button { padding: 3px 10px; font-size: 12px; }
+.timed-post .content { margin: 6px 0 0; }
+.post-parts { list-style: none; margin: 6px 0 0; padding: 0; overflow-wrap: anywhere; }
+.post-parts a { color: #7fb2ff; }
+.approval.schedule { border-left-color: var(--ok); }
 .empty { text-align: center; color: var(--muted); padding: 30px 0; }
 
 /* Leads */

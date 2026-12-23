@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { pendingFollowUp, taskConversation, taskWords } from '@shared/tasks'
 import type { AgentDefinition, CloudRun, Lead, NewLead, Project, Settings, Task } from '@shared/types'
 import { answerTool, readsFor, searchBudget, systemFor, toolSpecs, toolStatus, type AgentContext } from './agent-tools'
+import { clockNote, type BatchRequest } from '@shared/batches'
 import type { CloudSetup } from './cloud'
 
 export { blogRulesNote, searchBudget, searchBudgetNote } from './agent-tools'
@@ -12,6 +13,8 @@ export interface RunCallbacks {
   onText(delta: string): void
   /** Called when the agent wants something sent. Returns the approval id. */
   onApprovalRequest(req: { channel: string; destination: string; content: string; reason: string; design?: string; screenshot?: string }): string
+  /** Called when the agent wants a batch of posts approved in one go, each with its own time. Left out, agents can't ask. */
+  onBatchRequest?(batch: BatchRequest): void
   /** Called when the agent has found a lead. Says whether it was added or was already on the list. */
   onSaveLead(lead: NewLead): { saved: boolean; total: number }
   /** The leads list as it stands. */
@@ -102,7 +105,7 @@ async function runInner(
 ): Promise<RunResult> {
   const tools: Anthropic.Beta.BetaToolUnion[] = toolSpecs(agent, !!cb.onRemember, settings.projects, readsFor(settings)).map((spec) => ({ ...spec, strict: true }))
   if (agent.webSearch) tools.push({ type: 'web_search_20260318', name: 'web_search', max_uses: searchBudget(settings.searchLimit) })
-  const system = systemFor(agent, settings, !!cb.onRemember, taskWords(task))
+  const system = systemFor(agent, settings, !!cb.onRemember, taskWords(task)) + (agent.batches ? `\n\n${clockNote(Date.now())}` : '')
 
   // The brief on its own, or the whole conversation so far when this is a follow-up.
   const messages: Anthropic.Beta.BetaMessageParam[] = taskConversation(task, settings.edits)

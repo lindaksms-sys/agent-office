@@ -1,14 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { matchAgentForTags } from '@shared/agents'
 import { blogNotes } from '@shared/blog'
-import { isPictureLink } from '@shared/delivery'
+import { deliveryRoute, isPictureLink, lapsedRoute } from '@shared/delivery'
 import { cleanEdit, type EditLesson } from '@shared/edits'
 import { sameLead } from '@shared/leads'
+import { takesMedia } from '@shared/media'
 import { cleanNote, NOTES_MAX, notesFor, sameNote } from '@shared/memory'
 import { documentText, findFolder, FOLDER_LIMITS, folderLabels, folderName, isDriveRoot, listingText, type FolderEntry } from '@shared/folders'
 import { cleanProject, findShot, PROJECT_LIMITS, PROJECTS_MAX, sameProjectName } from '@shared/projects'
 import { cleanRoutine, isDue, ROUTINES_MAX, runDay, runTitle } from '@shared/routines'
 import { canFollowUp, pendingFollowUp } from '@shared/tasks'
+import { describeTime, isLate, isScheduled, lacksPicture, NothingSentError, platformOf, PLATFORMS, postTextProblem } from '@shared/batches'
+import { SenderRefusal, type PostHolder } from './sender'
 import { BLOG_RULES_LIMIT, CLOUD_CAPS, DEFAULT_CLOUD_CAP } from '@shared/types'
 import type {
   ApprovalExtras,
@@ -97,6 +100,8 @@ export interface OrchestratorDeps {
   /** Sends an approved item. Resolves with a line saying where it went from, or throws with why it didn't go. */
   /** `notes` is what the user wrote about the work: the brief and their follow-ups, never an agent's words. */
   deliver?(approval: Approval, taskTitle: string, notes: string): Promise<{ detail: string; link?: string; note?: string }>
+  /** Holds timed posts and sends them while the computer is off. Left out, they only ever go out from here. */
+  sender?: PostHolder
   /** Throws away the stored copy of a file attached to an approval, once it's no longer needed. */
   dropMedia?(approvalId: string): void
   /**
@@ -158,6 +163,8 @@ export class Orchestrator {
   private runtime = new Map<string, AgentRuntimeState>()
   private running = new Map<string, AbortController>()
   private emitTimer: ReturnType<typeof setTimeout> | null = null
+  /** True while approved posts whose time has come are being sent, so two rounds never overlap. */
+  private sendingDue = false
 
   constructor(private deps: OrchestratorDeps) {
     const state = deps.load()
@@ -218,6 +225,7 @@ export class Orchestrator {
       projects: this.projects.map((p) => ({ ...p, links: p.links.map((l) => ({ ...l })), shots: p.shots.map((x) => ({ ...x })) })),
       folders: this.folders.map((f) => ({ ...f })),
       connections: this.deps.connections?.() ?? [],
+      sender: this.deps.sender?.status() ?? null,
       settings: { ...this.settings, hasApiKey: !!this.deps.getApiKey() }
     }
   }
@@ -376,6 +384,8 @@ export class Orchestrator {
       ...(approve ? pictureFrom(extras) : {}),
       ...(approve && extras?.draftOnly === true ? { draftOnly: true } : {})
     }
+    // A post with a set time is approved with its batch, never sent straight off.
+    if (approve && approval.sendAt !== undefined) return
     // A turned-down post's picture or video isn't going anywhere.
     if (!approve && approval.media) {
       delete approval.media
@@ -389,16 +399,148 @@ export class Orchestrator {
       this.isFree(approval.agentId) ? { status: this.idleStatus(approval.agentId) } : {},
       approve ? `You approved the ${approval.channel.toLowerCase()}` : `You turned down the ${approval.channel.toLowerCase()}`
     )
-    // A task is done once every approval it raised has been decided.
-    const stillPending = this.approvals.some((a) => a.taskId === approval.taskId && a.status === 'pending')
-    const task = this.tasks.find((t) => t.id === approval.taskId)
-    if (task && task.status === 'awaiting-approval' && !stillPending) {
-      this.updateTask(task.id, { status: 'done' })
-    }
+    this.settleTask(approval.taskId)
     this.persist()
     this.emit(true)
     if (approve && this.deps.canDeliver?.(approval)) void this.send(id)
     if (approve) this.learn(id)
+  }
+
+  /** A task is done once every approval it raised has been decided. */
+  private settleTask(taskId: string): void {
+    const stillPending = this.approvals.some((a) => a.taskId === taskId && a.status === 'pending')
+    const task = this.tasks.find((t) => t.id === taskId)
+    if (task && task.status === 'awaiting-approval' && !stillPending) this.updateTask(task.id, { status: 'done' })
+  }
+
+  /**
+   * The user's one yes or no to a whole batch of posts. Approved posts wait for their times, and then
+   * `sendDue` sends them. Posts already turned down one by one stay that way.
+   */
+  decideBatch(batchId: string, approve: boolean): { ok: true } | { problem: string } {
+    const waiting = this.approvals.filter((a) => a.batch?.id === batchId && a.status === 'pending')
+    if (waiting.length === 0) return { problem: 'This batch has already been decided.' }
+    const now = this.now()
+    const connections = this.deps.connections?.() ?? []
+    if (approve) {
+      const going = waiting.filter((a) => (a.sendAt ?? 0) > now)
+      for (const a of going) {
+        if (deliveryRoute(a, connections, now)) continue
+        const platform = platformOf(a)
+        const name = platform ? PLATFORMS[platform].name : a.channel
+        return {
+          problem: lapsedRoute(a, connections, now)
+            ? `Your ${name} sign-in has run out. Connect it again in Settings first, or leave out its posts.`
+            : `Connect ${name} in Settings first, or leave out its posts.`
+        }
+      }
+      const bare = going.filter(lacksPicture).length
+      if (bare > 0) return { problem: `${bare === 1 ? 'An Instagram post still needs' : `${bare} Instagram posts still need`} a picture link. Add it, or leave the post out.` }
+      // Those whose time has passed count too. The user can still post them by hand but never without their picture.
+      if (waiting.some((a) => a.design && !a.media && takesMedia(platformOf(a)))) return { problem: "A picture an agent designed isn't ready yet. Try approving again." }
+    }
+    this.approvals = this.approvals.map((a): Approval => {
+      if (a.batch?.id !== batchId || a.status !== 'pending') return a
+      const { design, media, ...rest } = a
+      if (!approve) {
+        // A turned-down post's pictures aren't going anywhere.
+        if (media) this.deps.dropMedia?.(a.id)
+        return { ...rest, status: 'rejected', decidedAt: now }
+      }
+      const route = deliveryRoute(a, connections, now)
+      const approved: Approval = {
+        ...rest,
+        // Once the drawing has been made into the file that's posted, that file is all that's needed.
+        ...(media ? { media } : design ? { design } : {}),
+        status: 'approved',
+        decidedAt: now,
+        ...(route ? { sendAs: route.account } : {})
+      }
+      if ((a.sendAt ?? 0) > now) return approved
+      // Its moment went by while the batch was waiting. The user decides whether it still makes sense.
+      return { ...approved, delivery: { state: 'failed', at: now, detail: 'Its time had passed before you approved the batch, so it was left out.' } }
+    })
+    const { agentId, taskId } = waiting[0]
+    const posts = `${waiting.length} ${waiting.length === 1 ? 'post' : 'posts'}`
+    this.setAgent(
+      agentId,
+      this.isFree(agentId) ? { status: this.idleStatus(agentId) } : {},
+      approve ? `You approved a batch of ${posts}` : `You turned down a batch of ${posts}`
+    )
+    this.settleTask(taskId)
+    this.persist()
+    this.emit(true)
+    if (approve) for (const a of waiting) this.learn(a.id)
+    if (approve) void this.syncHeld()
+    return { ok: true }
+  }
+
+  /** The user's "don't post this one": an approved post still waiting for its time, or one that missed it or failed. */
+  cancelScheduled(id: string): void {
+    const approval = this.approvals.find((a) => a.id === id)
+    if (!approval || approval.sendAt === undefined) return
+    if (!isScheduled(approval) && !(approval.status === 'approved' && approval.delivery?.state === 'failed')) return
+    this.approvals = this.approvals.map((a) => {
+      if (a.id !== id) return a
+      const { delivery: _gone, media: _file, design: _drawing, ...rest } = a
+      return { ...rest, status: 'rejected', decidedAt: this.now() }
+    })
+    if (approval.media) this.deps.dropMedia?.(id)
+    this.setAgent(approval.agentId, {}, `You took a ${approval.channel} off the schedule`)
+    this.persist()
+    this.emit(true)
+  }
+
+  /** Sets, changes or takes off the link to the picture of a timed post that hasn't gone out yet. */
+  setPictureLink(id: string, raw: string): { ok: true } | { problem: string } {
+    const approval = this.approvals.find((a) => a.id === id)
+    if (!approval || approval.sendAt === undefined || !(approval.status === 'pending' || isScheduled(approval))) {
+      return { problem: 'This has already gone out or been turned down.' }
+    }
+    const platform = platformOf(approval)
+    if ((platform !== 'instagram' && platform !== 'threads') || approval.threads?.poll) return { problem: "A picture link can't go on this post." }
+    const url = raw.trim()
+    if (url && !isPictureLink(url)) return { problem: 'That needs to be a web address starting with https://' }
+    if (!url && platform === 'instagram' && approval.status === 'approved') return { problem: 'An Instagram post needs a picture. Give another link, or take the post off the schedule.' }
+    this.approvals = this.approvals.map((a) => {
+      if (a.id !== id) return a
+      const { imageUrl: _old, ...rest } = a
+      return url ? { ...rest, imageUrl: url } : rest
+    })
+    this.persist()
+    this.emit(true)
+    return { ok: true }
+  }
+
+  /**
+   * Sends every approved post whose time has come, one after another. Call it every minute or so. One that's
+   * more than an hour late, because the computer was off or the app was closed, isn't sent: the user is told
+   * and can still post it themselves.
+   */
+  async sendDue(): Promise<void> {
+    if (this.sendingDue) return
+    this.sendingDue = true
+    try {
+      const due = this.approvals
+        .filter((a) => isScheduled(a) && !a.held && a.sendAt! <= this.now())
+        .sort((a, b) => a.sendAt! - b.sendAt!)
+        .map((a) => a.id)
+      for (const id of due) {
+        // Looked up afresh, because the user may have taken it off the schedule while an earlier one was going out.
+        const approval = this.approvals.find((a) => a.id === id)
+        if (!approval || !isScheduled(approval) || approval.held) continue
+        if (isLate(approval.sendAt!, this.now())) {
+          this.setDelivery(id, 'failed', this.missed(approval))
+          this.setAgent(approval.agentId, {}, `A ${approval.channel} missed its time`)
+          this.persist()
+          this.emit(true)
+          continue
+        }
+        await this.send(id)
+      }
+    } finally {
+      this.sendingDue = false
+    }
   }
 
   /** Has another go at sending an approved item that didn't go out. */
@@ -419,7 +561,7 @@ export class Orchestrator {
    */
   editApproval(id: string, raw: unknown): { ok: true } | { problem: string } {
     const approval = this.approvals.find((a) => a.id === id)
-    const open = approval && (approval.status === 'pending' || (approval.status === 'approved' && approval.delivery?.state === 'failed'))
+    const open = approval && (approval.status === 'pending' || isScheduled(approval) || (approval.status === 'approved' && approval.delivery?.state === 'failed'))
     if (!approval || !open) return { problem: 'This has already gone out or been turned down, so it can no longer be changed.' }
     const original = approval.original ?? approval.content
     let content: string
@@ -431,6 +573,10 @@ export class Orchestrator {
       content = clean
     }
     if (content === approval.content) return { ok: true }
+    // Nobody may be looking when a timed post goes out, so one the platform would refuse is caught now.
+    const platform = platformOf(approval)
+    const wrong = approval.sendAt !== undefined && platform ? postTextProblem(platform, content) : null
+    if (wrong) return { problem: wrong }
     const changed: Approval = { ...approval, content }
     // Back to the agent's own words means there's nothing of the user's to keep track of.
     if (content === original) {
@@ -497,7 +643,7 @@ export class Orchestrator {
   setApprovalMedia(id: string, media: ApprovalMedia | null): boolean {
     const approval = this.approvals.find((a) => a.id === id)
     if (!approval) return false
-    const open = approval.status === 'pending' || (approval.status === 'approved' && approval.delivery?.state === 'failed')
+    const open = approval.status === 'pending' || isScheduled(approval) || (approval.status === 'approved' && approval.delivery?.state === 'failed')
     if (!open) return false
     this.approvals = this.approvals.map((a) => {
       if (a.id !== id) return a
@@ -533,12 +679,13 @@ export class Orchestrator {
 
   /**
    * Sends one approved item through a connected account. This is the only place anything leaves
-   * the app, and it's only reached from the user's own Approve or Try again.
+   * the app. It's only reached from the user's own Approve or Try again, or from `sendDue` at the time
+   * that was on a post when the user approved it.
    */
   private async send(id: string): Promise<void> {
     const approval = this.approvals.find((a) => a.id === id)
     if (!approval || approval.status !== 'approved' || !this.deps.deliver) return
-    if (approval.delivery?.state === 'sending' || approval.delivery?.state === 'sent') return
+    if (approval.held || approval.delivery?.state === 'sending' || approval.delivery?.state === 'sent') return
     const what = approval.channel.toLowerCase()
     this.setDelivery(id, 'sending', 'Sending')
     this.persist()
@@ -547,15 +694,7 @@ export class Orchestrator {
       const task = this.tasks.find((t) => t.id === approval.taskId)
       const { detail, link, note } = await this.deps.deliver(approval, task?.title ?? '', blogNotes(task))
       this.setDelivery(id, 'sent', detail, link, note)
-      // It's out, so the stored copy of any attached file has done its job.
-      if (approval.media) this.deps.dropMedia?.(id)
-      // The drawing it was made from isn't needed any more either, and it would only weigh the saved state down.
-      this.approvals = this.approvals.map((a) => {
-        if (a.id !== id || !a.design) return a
-        const { design: _used, ...rest } = a
-        return rest
-      })
-      this.setAgent(approval.agentId, {}, `The ${what} to ${approval.destination} went out`)
+      this.wentOut(approval)
       // Whoever was written to has now been contacted.
       const to = approval.destination.trim().toLowerCase()
       this.leads = this.leads.map((l) =>
@@ -563,11 +702,178 @@ export class Orchestrator {
       )
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
+      // Nothing went out and it isn't too late, for example because the computer has only just woken up. Leave it
+      // on the schedule, and the next round has another go.
+      if (err instanceof NothingSentError && approval.sendAt !== undefined && !isLate(approval.sendAt, this.now())) {
+        this.approvals = this.approvals.map((a) => {
+          if (a.id !== id) return a
+          const { delivery: _notYet, ...rest } = a
+          return rest
+        })
+        this.setAgent(approval.agentId, {}, `The ${what} hasn't gone out yet and will be tried again: ${message}`)
+        this.persist()
+        this.emit(true)
+        return
+      }
       this.setDelivery(id, 'failed', message)
       this.setAgent(approval.agentId, {}, `The ${what} to ${approval.destination} didn't go out: ${message}`)
     }
     this.persist()
     this.emit(true)
+  }
+
+  /** Clears up after an item that's out. */
+  private wentOut(approval: Approval): void {
+    // The stored copy of any attached file has done its job.
+    if (approval.media) this.deps.dropMedia?.(approval.id)
+    // The drawing it was made from isn't needed any more either and it would only weigh the saved state down.
+    this.approvals = this.approvals.map((a) => {
+      if (a.id !== approval.id || !a.design) return a
+      const { design: _used, ...rest } = a
+      return rest
+    })
+    this.setAgent(approval.agentId, {}, `The ${approval.channel.toLowerCase()} to ${approval.destination} went out`)
+  }
+
+  private missed(approval: Approval): string {
+    return `This was due ${describeTime(approval.sendAt!, this.now())} and it couldn't go out within an hour of that. Try again posts it now.`
+  }
+
+  // Posts held by the sender in the user's Cloudflare account. A post is only ever in one place's hands. `held` is
+  // written down before one is handed over and only taken off once the sender has certainly let go of it, so if the
+  // connection drops in between, the post waits until the sender can be asked. It's never sent from both.
+
+  /** Everything said to the sender goes through here one at a time, so two changes to a post can't cross. */
+  private senderQueue: Promise<unknown> = Promise.resolve()
+
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.senderQueue.then(work, work)
+    this.senderQueue = next.catch(() => {})
+    return next
+  }
+
+  private setHeld(id: string, held: Approval['held'] | null): void {
+    this.approvals = this.approvals.map((a) => {
+      if (a.id !== id) return a
+      const { held: _was, ...rest } = a
+      return held ? { ...rest, held } : rest
+    })
+    this.persist()
+  }
+
+  /** Hears from the sender how its posts are getting on, then hands over any it should have. Call it every minute or so. */
+  syncHeld(): Promise<void> {
+    return this.inTurn(async () => {
+      if (!this.deps.sender?.status()) return
+      try {
+        await this.hearFromSender(this.deps.sender)
+        await this.handOver(this.deps.sender)
+      } catch {
+        // The sender couldn't be reached. Its status says why and the next round has another go.
+      }
+      this.emit(true)
+    })
+  }
+
+  private async hearFromSender(sender: PostHolder): Promise<void> {
+    const records = new Map((await sender.look()).map((r) => [r.id, r]))
+    for (const approval of this.approvals.filter((a) => a.held)) {
+      const record = records.get(approval.id)
+      if (record?.state === 'waiting' || record?.state === 'sending') {
+        if (approval.held !== 'held') this.setHeld(approval.id, 'held')
+      } else if (record) {
+        const sent = record.state === 'sent'
+        this.setDelivery(approval.id, sent ? 'sent' : 'failed', record.late ? this.missed(approval) : record.detail, record.link, record.note)
+        this.approvals = this.approvals.map((a) => (a.id === approval.id && a.delivery ? { ...a, delivery: { ...a.delivery, at: record.at } } : a))
+        if (sent) this.wentOut(approval)
+        else this.setAgent(approval.agentId, {}, `The ${approval.channel.toLowerCase()} to ${approval.destination} didn't go out`)
+        // Saved here before the sender is told it can forget.
+        this.setHeld(approval.id, null)
+      } else {
+        // It isn't there. One that never arrived can be handed over again. One that did and has since gone from
+        // there, past its time, may have been posted, so the user has to look.
+        if (approval.held === 'held' && approval.sendAt! <= this.now()) this.loseTrack(approval.id)
+        // One that never arrived could still be on its way. This makes sure it's turned away if it is.
+        else await sender.takeBack(approval.id)
+        this.setHeld(approval.id, null)
+      }
+    }
+    // Whatever's finished there has been noted here, now or in an earlier round that was cut short.
+    for (const record of records.values()) {
+      const approval = this.approvals.find((a) => a.id === record.id)
+      // Nothing should be waiting there that this app doesn't count as held. If something is, it isn't to go out.
+      if (record.state === 'waiting' && !approval?.held) await sender.takeBack(record.id)
+      if ((record.state === 'sent' || record.state === 'failed') && !approval?.held) await sender.forget(record.id)
+    }
+  }
+
+  private loseTrack(id: string): void {
+    this.setDelivery(id, 'failed', "Your sender on Cloudflare lost track of this. Check your account before you try again, in case it did go out.")
+  }
+
+  private async handOver(sender: PostHolder): Promise<void> {
+    const ready = (a: Approval) => isScheduled(a) && !a.held && a.sendAt! > this.now() && sender.takes(a)
+    const going = this.approvals.filter(ready)
+    const platforms = [...going, ...this.approvals.filter((a) => a.held)].map((a) => platformOf(a) ?? '')
+    await sender.signIns(new Set(platforms))
+    for (const { id } of going) {
+      // Looked up afresh, because the user may have changed it or taken it off the schedule meanwhile.
+      const approval = this.approvals.find((a) => a.id === id)
+      if (!approval || !ready(approval)) continue
+      const { channel, destination, content, imageUrl, threads, sendAs, media, sendAt } = approval
+      const task = this.tasks.find((t) => t.id === approval.taskId)
+      this.setHeld(id, 'going')
+      try {
+        await sender.hold({
+          id,
+          approval: { channel, destination, content, imageUrl, threads, sendAs, media, sendAt: sendAt! },
+          title: task?.title ?? '',
+          notes: blogNotes(task)
+        })
+        this.setHeld(id, 'held')
+      } catch (err) {
+        if (!(err instanceof SenderRefusal)) throw err
+        // It certainly isn't there, so it can wait here instead.
+        this.setHeld(id, null)
+        this.setAgent(approval.agentId, {}, `Your sender couldn't take a ${approval.channel.toLowerCase()}: ${err.message}`)
+      }
+    }
+  }
+
+  /**
+   * Makes a change to a post. If the sender has it, gets it back first and hands the changed one over again
+   * afterwards. When it can't be got back nothing is changed and the answer says why.
+   */
+  async changePost<T>(id: string, change: () => T): Promise<T | { problem: string }> {
+    if (!this.approvals.some((a) => a.id === id && a.held)) return change()
+    const result = await this.inTurn(async () => {
+      if (this.approvals.some((a) => a.id === id && a.held)) {
+        try {
+          await this.deps.sender!.takeBack(id)
+        } catch (err) {
+          const why = err instanceof Error ? err.message : String(err)
+          return { problem: err instanceof SenderRefusal ? why : `${why} Nothing was changed and the post may still go out as it is.` }
+        }
+        this.setHeld(id, null)
+      }
+      return change()
+    })
+    void this.syncHeld()
+    return result
+  }
+
+  /** Switches the sender off. `clear` empties it and only when that has worked do its posts come back here. */
+  async stopSender(clear: () => Promise<void>, gone: boolean): Promise<void> {
+    await this.syncHeld()
+    await this.inTurn(async () => {
+      await clear()
+      for (const approval of this.approvals.filter((a) => a.held)) {
+        // With the sender deleted there's nobody to ask whether one whose time has come went out.
+        if (gone && approval.sendAt! <= this.now()) this.loseTrack(approval.id)
+        this.setHeld(approval.id, null)
+      }
+      this.emit(true)
+    })
   }
 
   setLeadStatus(id: string, status: LeadStatus): void {
@@ -1052,6 +1358,26 @@ export class Orchestrator {
             this.persist()
             this.emit(true)
             return approval.id
+          },
+          onBatchRequest: ({ name, reason, posts }) => {
+            const batch = { id: randomUUID(), name }
+            const createdAt = this.now()
+            this.approvals = [
+              ...this.approvals,
+              ...posts.map((post): Approval => ({
+                id: randomUUID(),
+                taskId: task.id,
+                agentId: agent.id,
+                reason,
+                status: 'pending',
+                createdAt,
+                batch,
+                ...post
+              }))
+            ]
+            this.setAgent(agent.id, {}, `Asked for your OK on a batch of ${posts.length} posts`)
+            this.persist()
+            this.emit(true)
           },
           onSaveLead: (found) => {
             if (this.leads.some((l) => sameLead(l, found))) return { saved: false, total: this.leads.length }

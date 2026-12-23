@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { leadsForAgent } from '@shared/leads'
 import { taskAsOneMessage, taskWords } from '@shared/tasks'
+import { clockNote } from '@shared/batches'
 import type { AgentDefinition, Lead, Settings, Task, TeamNote } from '@shared/types'
 import { answerTool, readsFor, systemFor, toolSpecs, toolStatus, type AgentContext, type ToolSpec } from './agent-tools'
 import { DETACH, Detached } from './detach'
@@ -313,7 +314,7 @@ async function startSession(
       title: task.title.slice(0, 200) || 'Task',
       model: settings.model,
       effort: settings.effort,
-      system: `${systemFor(agent, settings, !!cb.onRemember, taskWords(task), true)}\n\n${cloudNote(agent, tools, agent.leads ? cb.getLeads() : [])}`,
+      system: `${systemFor(agent, settings, !!cb.onRemember, taskWords(task), true)}\n\n${cloudNote(agent, tools, agent.leads ? cb.getLeads() : [])}${agent.batches ? `\n\n${clockNote(Date.now())}` : ''}`,
       tools,
       webSearch: !!agent.webSearch,
       capDollars: Math.max(0, Number(settings.cloudCap) || 0),

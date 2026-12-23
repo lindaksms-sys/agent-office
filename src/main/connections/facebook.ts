@@ -1,3 +1,4 @@
+import { POST_LIMITS } from '@shared/batches'
 import type { AuthRequest } from './oauth'
 import {
   checkKeys,
@@ -17,7 +18,7 @@ import {
 export const FACEBOOK_SCOPES = ['pages_show_list', 'pages_manage_posts', 'pages_read_engagement']
 
 /** Facebook's own limit on the length of a post. */
-export const FACEBOOK_POST_LIMIT = 63206
+export const FACEBOOK_POST_LIMIT = POST_LIMITS.facebook
 
 export interface FacebookPage {
   id: string

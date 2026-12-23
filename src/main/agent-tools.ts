@@ -5,6 +5,7 @@ import { takesMedia } from '@shared/media'
 import { MEMORY_BRIEF, memoryNote } from '@shared/memory'
 import { findProject, findShot, hasShots, projectsNote, projectText, type Reads } from '@shared/projects'
 import { foldersBrief } from '@shared/folders'
+import { BATCH_BRIEF, cleanBatch, clockTime } from '@shared/batches'
 import { DEFAULT_SEARCH_LIMIT, type AgentDefinition, type EditedPiece, type Project, type Settings, type SharedFolder, type TeamNote } from '@shared/types'
 import type { RunCallbacks } from './runner'
 
@@ -63,6 +64,46 @@ const APPROVAL_TOOL_WITH_PICTURE: ToolSpec = {
 }
 
 const text = (description: string) => ({ type: 'string' as const, description })
+
+const BATCH_TOOL: ToolSpec = {
+  name: 'request_batch',
+  description:
+    'Ask the user to approve several posts in one go, each with its own platform, date and time. Nothing is posted until the user approves ' +
+    'the batch. After that each post goes out by itself at its time. Call it once with every post.',
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name', 'reason', 'posts'],
+    properties: {
+      name: text('A short name for the batch, e.g. "January questions".'),
+      reason: text('One line on what the batch is for.'),
+      posts: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['platform', 'time', 'text', 'topic_tag', 'poll_options', 'image_url'],
+          properties: {
+            platform: { type: 'string', enum: ['linkedin', 'facebook', 'instagram', 'threads', 'blog'], description: 'Where it goes.' },
+            time: text("When it goes out, by the user's own clock, as YYYY-MM-DD HH:MM."),
+            text: text('The exact text to post. Threads allows 500 characters, Instagram 2,200 and LinkedIn 3,000.'),
+            topic_tag: text('Threads only: one topic for the post, without a #. An empty string for none.'),
+            poll_options: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Threads only: 2 to 4 answers of up to 25 characters for a poll, with the text as the question. An empty list for no poll.'
+            },
+            image_url: text(
+              "Instagram and Threads only: the https address of a picture that's already online, given by the user. Never make one up. " +
+                "An empty string for none: the user can add an Instagram post's link in Approvals. " +
+                "A post can't have both a poll and a picture."
+            )
+          }
+        }
+      }
+    }
+  }
+}
 
 const SCREENSHOT_FIELD = text(
   "The id of one of the user's project screenshots to post with it, as read_project lists them. Only for a LinkedIn or " +
@@ -235,10 +276,28 @@ const LIST_LEADS_TOOL: ToolSpec = {
 }
 
 
+/** The batch tool for agents that design pictures: each post can carry one. */
+function withPictures(tool: ToolSpec): ToolSpec {
+  const posts = tool.input_schema.properties.posts as { type: 'array'; items: ToolSpec['input_schema'] }
+  const items = {
+    ...posts.items,
+    required: [...posts.items.required, 'picture'],
+    properties: {
+      ...posts.items.properties,
+      picture: text(
+        'A picture you designed for a LinkedIn, Facebook or Instagram post, as one complete SVG document. An empty string for none, ' +
+          "and always for Threads and blog posts. For posts the user wrote themselves, only design one if they asked for pictures."
+      )
+    }
+  }
+  return { ...tool, input_schema: { ...tool.input_schema, properties: { ...tool.input_schema.properties, posts: { ...posts, items } } } }
+}
+
 /** The tools this agent gets, besides web search. */
 export function toolSpecs(agent: AgentDefinition, canRemember: boolean, projects: readonly Project[] = [], reads: Reads = {}): ToolSpec[] {
   const approval = agent.designs ? APPROVAL_TOOL_WITH_PICTURE : APPROVAL_TOOL
   const specs: ToolSpec[] = [hasShots(projects) ? withScreenshot(approval) : approval]
+  if (agent.batches) specs.push(agent.designs ? withPictures(BATCH_TOOL) : BATCH_TOOL)
   if (projects.length > 0) specs.push(READ_PROJECT_TOOL)
   if (reads.n8n) specs.push(LIST_N8N_TOOL, READ_N8N_TOOL)
   if (reads.github) specs.push(LIST_GITHUB_TOOL, READ_GITHUB_TOOL, READ_GITHUB_FILE_TOOL)
@@ -304,6 +363,7 @@ export const readsFor = (settings: { n8n?: boolean; github?: boolean; folders?: 
 export function systemFor(agent: AgentDefinition, settings: AgentContext, canRemember: boolean, about = '', away = false): string {
   let system = agent.systemPrompt
   if (agent.designs) system += `\n\n${DESIGN_BRIEF}`
+  if (agent.batches) system += `\n\n${BATCH_BRIEF}`
   // Telling the agent its budget lets it plan, so it doesn't run dry halfway through.
   if (agent.webSearch) system += `\n\n${searchBudgetNote(searchBudget(settings.searchLimit))}`
 
@@ -327,6 +387,7 @@ export function systemFor(agent: AgentDefinition, settings: AgentContext, canRem
 
 /** What to show while the agent is busy with one of its tools. */
 export function toolStatus(name: string): { activity: 'thinking' | 'writing'; status: string } | null {
+  if (name === 'request_batch') return { activity: 'writing', status: 'Preparing a batch of posts for your approval' }
   if (name === 'request_approval') return { activity: 'writing', status: 'Preparing something for your approval' }
   if (name === 'save_lead') return { activity: 'writing', status: 'Adding a lead to the list' }
   if (name === 'remember') return { activity: 'thinking', status: 'Making a note for next time' }
@@ -418,6 +479,26 @@ function answerNow(agent: AgentDefinition, name: string, input: Record<string, u
       }
     }
     return { content: projectText(project, hasShots(projects), { n8n: !!cb.n8n, github: !!cb.github, folders: !!cb.folders }) }
+  }
+  if (name === 'request_batch' && agent.batches && cb.onBatchRequest) {
+    const now = Date.now()
+    const batch = cleanBatch(input, now, !!agent.designs)
+    if (typeof batch === 'string') {
+      return {
+        isError: true,
+        content:
+          `Nothing was queued. It's now ${clockTime(now)} on the user's clock.\n${batch}\n` +
+          "Fix what you can without changing the user's own words and call request_batch again with the whole batch. " +
+          'If a post can only be fixed by the user, leave it out and say which one and why in your summary.'
+      }
+    }
+    cb.onBatchRequest(batch)
+    return {
+      queued: true,
+      content:
+        `Queued ${batch.posts.length} posts for the user to approve together. None has been posted. ` +
+        "Mention in your summary that the batch is waiting for approval, and that each post goes out at its time once it's approved."
+    }
   }
   if (name !== 'request_approval') return { isError: true, content: `Unknown tool ${name}` }
   const fields = ['channel', 'destination', 'content', 'reason'] as const

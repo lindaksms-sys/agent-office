@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getAgent } from '@shared/agents'
+import { isScheduled } from '@shared/batches'
 import { parseBlogDraft } from '@shared/blog'
 import { approveLabel, deliveryRoute, deliveryTarget, isPictureLink, lapsedRoute } from '@shared/delivery'
 import { designAddress } from '@shared/design'
@@ -7,12 +8,13 @@ import { formatBytes, takesMedia, takesVideo } from '@shared/media'
 import type { Approval, ConnectionId } from '@shared/types'
 import { designToPng } from '../design'
 import { EMPTY_APPROVALS, EMPTY_CONNECTIONS, useOffice } from '../store'
+import { BatchCard, Schedule, ThreadsParts } from './Batches'
 
 /**
  * The picture or video that goes out with a post. It's either a file the user picked from this computer
  * or a picture the agent drew. The user can look at it, swap it for their own, save a copy or take it off.
  */
-function MediaRow({ approval, target, by }: { approval: Approval; target: ConnectionId | null; by: string }) {
+export function MediaRow({ approval, target, by }: { approval: Approval; target: ConnectionId | null; by: string }) {
   const media = approval.media
   // The user's own file always wins over the agent's drawing.
   const design = media ? undefined : approval.design
@@ -40,6 +42,10 @@ function MediaRow({ approval, target, by }: { approval: Approval; target: Connec
     setError('')
     const result = await window.office.attachMedia(approval.id)
     if (result && !result.ok) setError(result.error ?? "That file couldn't be attached.")
+  }
+  const remove = async () => {
+    const result = await window.office.removeMedia(approval.id)
+    setError(result.ok ? '' : (result.error ?? "That couldn't be removed."))
   }
   const saveCopy = async () => {
     if (!design) return
@@ -97,7 +103,7 @@ function MediaRow({ approval, target, by }: { approval: Approval; target: Connec
                 </button>
               )}
               {media && (
-                <button className="ghost" onClick={() => window.office.removeMedia(approval.id)}>
+                <button className="ghost" onClick={remove}>
                   Remove
                 </button>
               )}
@@ -126,7 +132,7 @@ function MediaRow({ approval, target, by }: { approval: Approval; target: Connec
  * The words that go out, and the user's way of changing them first. While the item can still go out
  * the user can edit it, and once they have, put back the agent's own words.
  */
-function Wording({
+export function Wording({
   approval,
   editable,
   editing,
@@ -206,6 +212,39 @@ function Wording({
   )
 }
 
+/** A blog post goes out as a title, an address and a search summary as well as the words. Shows exactly those. */
+export function BlogFacts({ approval, site }: { approval: Approval; site: string }) {
+  const title = useOffice((s) => s.snap?.tasks.find((t) => t.id === approval.taskId)?.title ?? '')
+  const blog = parseBlogDraft(approval.content, title)
+  return (
+    <dl className="blog-facts small">
+      <dt className="muted">Title</dt>
+      <dd>{blog.title}</dd>
+      <dt className="muted">Address</dt>
+      <dd>
+        {site}/blog/{blog.slug}
+      </dd>
+      <dt className="muted">In search results</dt>
+      <dd>
+        {blog.seoTitle}
+        <br />
+        <span className="muted">{blog.description}</span>
+      </dd>
+    </dl>
+  )
+}
+
+/** Makes the picture an agent drew into the PNG that gets posted. Gives back what went wrong, or an empty string. */
+export async function prepareDesign(approval: Approval, by: string): Promise<string> {
+  if (!approval.design || approval.media) return ''
+  try {
+    const kept = await window.office.useDesign(approval.id, await designToPng(approval.design))
+    return kept.ok ? '' : (kept.error ?? "The picture couldn't be prepared.")
+  } catch {
+    return `The picture ${by} designed couldn't be prepared. Remove it or use your own, then approve again.`
+  }
+}
+
 function ApprovalCard({ approval }: { approval: Approval }) {
   const agent = getAgent(approval.agentId)
   const task = useOffice((s) => s.snap?.tasks.find((t) => t.id === approval.taskId))
@@ -220,11 +259,11 @@ function ApprovalCard({ approval }: { approval: Approval }) {
 
   // Instagram can't post words alone: it needs a picture that's already online.
   const needsPicture = route?.id === 'instagram'
-  const pictureOk = isPictureLink(picture)
+  // Threads can take one the same way, but words alone are fine.
+  const mayPicture = route?.id === 'threads' && approval.sendAt === undefined && !approval.threads?.poll
+  const pictureOk = isPictureLink(picture) || (mayPicture && !picture.trim())
 
-  // A blog post goes out as a title, an address and a search summary as well as the words. Show exactly those.
   const isBlog = route?.id === 'website'
-  const blog = isBlog ? parseBlogDraft(approval.content, task?.title ?? '') : null
 
   // The picture the agent drew goes out with the post, unless the user attached a file of their own.
   const sendsDesign = !!route && takesMedia(route.id) && !!approval.design && !approval.media
@@ -239,20 +278,14 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   const approveAsDraft = () => window.office.decideApproval(approval.id, true, { draftOnly: true })
   const approve = async () => {
     setProblem('')
-    if (sendsDesign && approval.design) {
-      // Make the drawing into the PNG that gets posted. If that fails, nothing goes out half-done.
-      try {
-        const kept = await window.office.useDesign(approval.id, await designToPng(approval.design))
-        if (!kept.ok) return setProblem(kept.error ?? "The picture couldn't be prepared.")
-      } catch {
-        return setProblem(`The picture ${by} designed couldn't be prepared. Remove it or use your own, then approve again.`)
-      }
-    }
+    // If the picture can't be made ready, nothing goes out half-done.
+    const wrong = sendsDesign ? await prepareDesign(approval, by) : ''
+    if (wrong) return setProblem(wrong)
     if (!route) {
       await window.office.copyText(approval.content)
       setCopied(true)
     }
-    await window.office.decideApproval(approval.id, true, needsPicture ? { imageUrl: picture.trim() } : undefined)
+    await window.office.decideApproval(approval.id, true, needsPicture || mayPicture ? { imageUrl: picture.trim() } : undefined)
   }
   const approveAndCopy = async () => {
     await window.office.copyText(approval.content)
@@ -261,9 +294,9 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   }
   const pictureBox = (
     <label className="picture small">
-      <span className="muted">Picture to post with it</span>
+      <span className="muted">Picture to post with it{mayPicture && ' (optional)'}</span>
       <input
-        placeholder="https://… web address of a JPEG that's already online"
+        placeholder={`https://… web address of a ${mayPicture ? 'JPEG or PNG' : 'JPEG'} that's already online`}
         value={picture}
         onChange={(e) => setPicture(e.target.value)}
         spellCheck={false}
@@ -282,6 +315,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
       {task && <div className="muted small">For: {task.title}</div>}
       <p className="reason">{approval.reason}</p>
       <Wording approval={approval} editable={editable} editing={editing} setEditing={setEditing} by={by} />
+      {approval.sendAt !== undefined && <ThreadsParts approval={approval} />}
       {approval.status === 'pending' ? (
         <>
           {lapsed && (
@@ -290,30 +324,15 @@ function ApprovalCard({ approval }: { approval: Approval }) {
               under Connected accounts in Settings first.
             </p>
           )}
-          {needsPicture && pictureBox}
+          {(needsPicture || mayPicture) && pictureBox}
           {((route && takesMedia(route.id)) || approval.design) && <MediaRow approval={approval} target={route?.id ?? null} by={by} />}
           {problem && <p className="warn small">{problem}</p>}
-          {blog && route && (
-            <dl className="blog-facts small">
-              <dt className="muted">Title</dt>
-              <dd>{blog.title}</dd>
-              <dt className="muted">Address</dt>
-              <dd>
-                {route.account}/blog/{blog.slug}
-              </dd>
-              <dt className="muted">In search results</dt>
-              <dd>
-                {blog.seoTitle}
-                <br />
-                <span className="muted">{blog.description}</span>
-              </dd>
-            </dl>
-          )}
+          {isBlog && route && <BlogFacts approval={approval} site={route.account} />}
           <div className="row">
             <button
               onClick={approve}
               title={unsaved ?? (going && withMedia ? `${going.hint}, with the ${withMedia}` : going?.hint)}
-              disabled={editing || (needsPicture && !pictureOk)}
+              disabled={editing || ((needsPicture || mayPicture) && !pictureOk)}
             >
               {going ? going.label : 'Approve and copy'}
             </button>
@@ -364,8 +383,13 @@ function ApprovalCard({ approval }: { approval: Approval }) {
                     disabled={editing || (needsPicture && !pictureOk)}
                     title={unsaved}
                   >
-                    Try again
+                    {approval.sendAt !== undefined ? 'Try again now' : 'Try again'}
                   </button>
+                  {approval.sendAt !== undefined && (
+                    <button className="ghost" onClick={() => window.office.cancelScheduled(approval.id)} disabled={editing}>
+                      Leave it out
+                    </button>
+                  )}
                   <button className="ghost" onClick={() => window.office.copyText(approval.content)} disabled={editing} title={unsaved}>
                     Copy instead
                   </button>
@@ -390,10 +414,17 @@ function ApprovalCard({ approval }: { approval: Approval }) {
 
 export function Approvals() {
   const approvals = useOffice((s) => s.snap?.approvals ?? EMPTY_APPROVALS)
-  const pending = approvals.filter((a) => a.status === 'pending')
+  const pending = approvals.filter((a) => a.status === 'pending' && !a.batch)
+  const batches = [...new Set(approvals.filter((a) => a.status === 'pending' && a.batch).map((a) => a.batch!.id))]
+  const scheduled = approvals.filter(isScheduled)
+  // Timed posts that didn't go out stay in view until the user has dealt with them, however many there are.
+  const missed = approvals
+    .filter((a) => a.sendAt !== undefined && a.status === 'approved' && a.delivery?.state === 'failed')
+    .sort((a, b) => a.sendAt! - b.sendAt!)
+  const latest = (a: Approval) => Math.max(a.decidedAt ?? 0, a.delivery?.at ?? 0)
   const decided = approvals
-    .filter((a) => a.status !== 'pending')
-    .sort((a, b) => (b.decidedAt ?? 0) - (a.decidedAt ?? 0))
+    .filter((a) => a.status !== 'pending' && !isScheduled(a) && !missed.includes(a))
+    .sort((a, b) => latest(b) - latest(a))
     .slice(0, 10)
 
   return (
@@ -401,14 +432,22 @@ export function Approvals() {
       <p className="muted">
         Agents never post or send anything on their own. Anything meant for the outside world lands here first, and
         you can edit the words before you approve them.
-        Approving an email sends it from your Gmail. Approving a LinkedIn, Facebook or Instagram post publishes it on
+        Approving an email sends it from your Gmail. Approving a LinkedIn, Facebook, Instagram or Threads post publishes it on
         your profile, Page or account (with the picture the agent designed, or a picture or video of your own), and approving a blog post puts it on your website. That's once you've
         connected them in Settings. Everything else is copied so you can paste it where it needs to go.
       </p>
-      {pending.length === 0 && <div className="empty">Nothing waiting for your OK.</div>}
+      {missed.length > 0 && <h3>Didn't go out</h3>}
+      {missed.map((a) => (
+        <ApprovalCard key={a.id} approval={a} />
+      ))}
+      {pending.length === 0 && batches.length === 0 && <div className="empty">Nothing waiting for your OK.</div>}
       {pending.map((a) => (
         <ApprovalCard key={a.id} approval={a} />
       ))}
+      {batches.map((id) => (
+        <BatchCard key={id} posts={approvals.filter((a) => a.batch?.id === id && a.status === 'pending')} />
+      ))}
+      <Schedule posts={scheduled} />
       {decided.length > 0 && <h3>Recently decided</h3>}
       {decided.map((a) => (
         <ApprovalCard key={a.id} approval={a} />
