@@ -20,7 +20,7 @@ Approved posts then wait under **approved and waiting to go out**. Until a post'
 
 ## Things to know
 
-- **Agent Office has to be open** at the time of each post, on a computer that's awake and online. Times are your computer's clock times.
+- **Agent Office has to be open** at the time of each post, on a computer that's awake and online. To have posts go out with your computer off, [set up a sender](post-while-off.md) first. Times are your computer's clock times.
 - A post that can't go out on time is sent up to an hour late. After that it's held under **Didn't go out**, where you can post it with **Try again now** or **Leave it out**.
 - A post whose time passes before you approve the batch isn't sent.
 - Posts only go to the accounts that were connected when you approved them.

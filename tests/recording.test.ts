@@ -47,6 +47,7 @@ function snap(patch: Partial<AppSnapshot>): AppSnapshot {
     projects: [],
     folders: [],
     connections: [],
+    sender: null,
     settings: {} as AppSnapshot['settings'],
     ...patch
   }

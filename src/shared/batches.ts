@@ -59,6 +59,7 @@ export const lacksPicture = (a: Pick<Approval, 'channel' | 'destination' | 'imag
  * a post, but one written for the morning shouldn't turn up at midnight or the next day.
  */
 export const LATE_MS = 60 * 60_000
+export const isLate = (sendAt: number, now: number): boolean => now - sendAt > LATE_MS
 
 /**
  * Thrown when a post couldn't be sent but it's certain that nothing went out, for example because there was

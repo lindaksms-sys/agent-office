@@ -446,7 +446,7 @@ function ThreadsConnection() {
         </div>
         <p className="muted small">
           Threads posts you approve are published on this profile. When you approve a batch, each post goes out by
-          itself at its own time, as long as Agent Office is open.
+          itself at its own time.
         </p>
         <p className={`small ${lapsed ? 'warn' : 'muted'}`}>
           {lapsed
@@ -805,13 +805,161 @@ function GithubConnection() {
   )
 }
 
+/** Opens Cloudflare's page for making a token with exactly the permissions this needs already filled in. */
+const SENDER_TOKEN_PAGE = `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(
+  JSON.stringify([
+    { key: 'workers_scripts', type: 'edit' },
+    { key: 'account_settings', type: 'read' }
+  ])
+)}&accountId=*&zoneId=all&name=${encodeURIComponent('Agent Office sender')}`
+
+/** The sender in the user's own Cloudflare account, which posts approved batches while the computer is off. */
+function Sender() {
+  const sender = useOffice((s) => s.snap?.sender)
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [taken, setTaken] = useState(false)
+  const [stuck, setStuck] = useState(false)
+
+  const setUp = async (replace: boolean) => {
+    setBusy(sender ? 'Updating…' : 'Setting up. This can take a minute…')
+    setError('')
+    const res = await window.office.setUpSender(token, replace)
+    setBusy('')
+    setTaken(!!res.taken)
+    if (res.ok) setToken('')
+    else setError(res.error ?? "The sender couldn't be set up.")
+  }
+  const stop = async (gone: boolean) => {
+    setBusy('Switching off…')
+    setError('')
+    const res = await window.office.stopSender(gone)
+    setBusy('')
+    setStuck(!res.ok)
+    if (!res.ok) setError(res.error ?? "The sender couldn't be switched off.")
+  }
+  const check = async () => {
+    setBusy('Checking…')
+    await window.office.checkSender()
+    setBusy('')
+  }
+
+  const tokenForm = (button: string) => (
+    <form
+      className="connect-form"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void setUp(false)
+      }}
+    >
+      <input
+        type="password"
+        placeholder="Cloudflare token"
+        value={token}
+        onChange={(e) => {
+          setToken(e.target.value)
+          setTaken(false)
+        }}
+        autoComplete="off"
+      />
+      <button type="submit" disabled={!token.trim() || !!busy}>
+        {busy || button}
+      </button>
+    </form>
+  )
+
+  if (sender) {
+    return (
+      <div className="connection">
+        <div className="connection-head">
+          <strong>Post while this computer is off</strong>
+          <span className={`pill ${sender.problem ? 'rejected' : 'approved'}`}>{sender.problem ? 'Not answering' : 'On'}</span>
+        </div>
+        <p className="muted small">
+          The posts of an approved batch wait in your own Cloudflare account and go out from there at their times. It holds
+          those posts and, encrypted, the sign-ins they need. You'll find it there under Workers as{' '}
+          <code>{sender.address.split('.')[0]}</code>.
+        </p>
+        {sender.problem && <p className="small warn">{sender.problem}</p>}
+        {sender.needsWebsite && (
+          <p className="small warn">
+            To send blog posts too, it needs its own sign-in to your website. Disconnect your website above and connect it
+            again. Until then blog posts wait on this computer.
+          </p>
+        )}
+        {sender.old && (
+          <>
+            <p className="small warn">
+              This version of Agent Office has a newer sender. Make a{' '}
+              <Link href={SENDER_TOKEN_PAGE}>new token on Cloudflare</Link> and paste it here to update it. Your posts stay
+              where they are.
+            </p>
+            {tokenForm('Update the sender')}
+          </>
+        )}
+        <div className="row">
+          <button className="ghost" onClick={check} disabled={!!busy}>
+            {busy || 'Check it now'}
+          </button>
+          <button className="ghost danger" onClick={() => stop(false)} disabled={!!busy}>
+            Switch it off
+          </button>
+        </div>
+        {error && <p className="error">{error}</p>}
+        {stuck && (
+          <p className="small">
+            If you've deleted it in Cloudflare yourself,{' '}
+            <button type="button" className="link" onClick={() => stop(true)} disabled={!!busy}>
+              bring its posts back to this computer
+            </button>
+            . Only do this once it's deleted, or posts could go out twice.
+          </p>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="connection">
+      <div className="connection-head">
+        <strong>Post while this computer is off</strong>
+        <span className="pill">Off</span>
+      </div>
+      <p className="muted small">
+        Set this up and the posts of a batch you've approved go out at their times even when your computer is off. Agent
+        Office puts a small sender in your own Cloudflare account. The free plan is enough. It will hold those posts and the
+        sign-ins they need, so only set it up if you're happy with that.
+      </p>
+      <ol className="steps small">
+        <li>
+          Sign in to Cloudflare, or make a free account, then open{' '}
+          <Link href={SENDER_TOKEN_PAGE}>the page for a new token</Link>. Everything on it is filled in already.
+        </li>
+        <li>Press Continue to summary, then Create Token and copy it.</li>
+        <li>Paste it here. It's used once to put the sender there and isn't kept.</li>
+      </ol>
+      <p className="muted small">
+        <Link href={`${DOCS}/post-while-off.md`}>Step by step guide</Link>
+      </p>
+      {tokenForm('Set up the sender')}
+      {error && <p className="error">{error}</p>}
+      {taken && (
+        <button className="ghost danger" onClick={() => setUp(true)} disabled={!!busy}>
+          Replace it
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function Connections() {
   return (
     <section>
       <h3>Connected accounts</h3>
       <p className="muted">
-        Your keys and sign-ins are encrypted with your system keychain and stay on this computer. Nothing is ever sent
-        or posted until you approve it.
+        Your keys and sign-ins are encrypted with your system keychain and stay on this computer, unless you set up the
+        sender at the end of this list. Nothing is ever sent or posted until you approve it.
       </p>
       <GmailConnection />
       <LinkedInConnection />
@@ -821,6 +969,7 @@ export function Connections() {
       <WebsiteConnection />
       <N8nConnection />
       <GithubConnection />
+      <Sender />
     </section>
   )
 }

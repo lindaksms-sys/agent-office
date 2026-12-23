@@ -43,6 +43,10 @@ export function MediaRow({ approval, target, by }: { approval: Approval; target:
     const result = await window.office.attachMedia(approval.id)
     if (result && !result.ok) setError(result.error ?? "That file couldn't be attached.")
   }
+  const remove = async () => {
+    const result = await window.office.removeMedia(approval.id)
+    setError(result.ok ? '' : (result.error ?? "That couldn't be removed."))
+  }
   const saveCopy = async () => {
     if (!design) return
     setError('')
@@ -99,7 +103,7 @@ export function MediaRow({ approval, target, by }: { approval: Approval; target:
                 </button>
               )}
               {media && (
-                <button className="ghost" onClick={() => window.office.removeMedia(approval.id)}>
+                <button className="ghost" onClick={remove}>
                   Remove
                 </button>
               )}

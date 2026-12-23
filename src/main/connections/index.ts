@@ -1,24 +1,23 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { accountName, NothingSentError } from '@shared/batches'
 import { deliveryRoute, deliveryTarget, readyToDeliver } from '@shared/delivery'
-import { parseBlogDraft } from '@shared/blog'
 import { parseEmailDraft } from '@shared/email'
-import { mediaProblem } from '@shared/media'
 import type { Approval, ConnectionId, ConnectionStatus, WebsiteDetails } from '@shared/types'
-import { connectFacebook, connectFacebookWithToken, postToFacebookPage, selectedPage, type FacebookAccount } from './facebook'
+import { connectFacebook, connectFacebookWithToken, selectedPage, type FacebookAccount } from './facebook'
 import { NothingSharedError } from './meta'
 import { connectGmail, revokeGmail, sendGmail, type GmailAccount } from './gmail'
-import { connectInstagram, connectInstagramWithToken, postToInstagram, selectedProfile, type InstagramAccount } from './instagram'
-import { connectLinkedIn, LINKEDIN_EXPIRED, postToLinkedIn, type LinkedInAccount } from './linkedin'
+import { connectInstagram, connectInstagramWithToken, selectedProfile, type InstagramAccount } from './instagram'
+import { connectLinkedIn, type LinkedInAccount } from './linkedin'
 import { host } from '../host'
 import type { MediaFile } from '../media'
 import { connectN8n, listWorkflows, workflowRuns, type N8nAccount } from './n8n'
 import { workflowsList, workflowText, type N8nWorkflow } from '@shared/n8n'
 import { connectGithub, listFiles, listRepos, readFile, readReadme, recentCommits, type GithubAccount } from './github'
 import { fileText, findRepo, reposList, repoText, type GithubRepo } from '@shared/github'
-import { connectThreads, postToThreads, renewThreads, THREADS_EXPIRED, type ThreadsAccount } from './threads'
-import { connectWebsite, needsRenewal, publishBlogPost, renewWebsite, signOutWebsite, type WebsiteAccount } from './website'
+import { accountOf, sendPost, type PostingId, type Sent } from './send'
+import { giveWebsiteSignIn, type SenderAccount } from '../sender'
+import { connectThreads, renewThreads, type ThreadsAccount } from './threads'
+import { connectWebsite, needsRenewal, renewWebsite, signOutWebsite, type WebsiteAccount } from './website'
 
 /** Everything secret about connected accounts. Only ever on disk encrypted, and never sent to the window. */
 interface Secrets {
@@ -30,6 +29,7 @@ interface Secrets {
   website?: WebsiteAccount
   n8n?: N8nAccount
   github?: GithubAccount
+  sender?: SenderAccount
 }
 
 const file = () => join(host().dataDir(), 'connections.bin')
@@ -68,13 +68,13 @@ export function connectionStatuses(): ConnectionStatus[] {
     {
       id: 'linkedin',
       connected: !!secrets.linkedin,
-      account: secrets.linkedin?.name ?? '',
+      account: accountOf(secrets, 'linkedin'),
       ...(secrets.linkedin ? { expiresAt: secrets.linkedin.expiresAt } : {})
     },
     {
       id: 'facebook',
       connected: !!secrets.facebook,
-      account: (secrets.facebook && selectedPage(secrets.facebook)?.name) ?? '',
+      account: accountOf(secrets, 'facebook'),
       ...(secrets.facebook
         ? { choices: secrets.facebook.pages.map((p) => ({ id: p.id, name: p.name })), choice: secrets.facebook.pageId }
         : {})
@@ -82,7 +82,7 @@ export function connectionStatuses(): ConnectionStatus[] {
     {
       id: 'instagram',
       connected: !!secrets.instagram,
-      account: (secrets.instagram && selectedProfile(secrets.instagram)?.username) ?? '',
+      account: accountOf(secrets, 'instagram'),
       ...(secrets.instagram
         ? {
             choices: secrets.instagram.profiles.map((p) => ({ id: p.id, name: `@${p.username}` })),
@@ -93,10 +93,10 @@ export function connectionStatuses(): ConnectionStatus[] {
     {
       id: 'threads',
       connected: !!secrets.threads,
-      account: secrets.threads?.username ?? '',
+      account: accountOf(secrets, 'threads'),
       ...(secrets.threads ? { expiresAt: secrets.threads.expiresAt } : {})
     },
-    { id: 'website', connected: !!secrets.website, account: secrets.website ? new URL(secrets.website.siteUrl).host : '' },
+    { id: 'website', connected: !!secrets.website, account: accountOf(secrets, 'website') },
     { id: 'n8n', connected: !!secrets.n8n, account: secrets.n8n ? new URL(secrets.n8n.baseUrl).host : '' },
     { id: 'github', connected: !!secrets.github, account: secrets.github?.login ?? '' }
   ]
@@ -163,6 +163,11 @@ export async function connectAccount(id: ConnectionId, clientId: string, clientS
 export async function connectWebsiteAccount(details: WebsiteDetails): Promise<void> {
   secrets = { ...secrets, website: await connectWebsite(details) }
   await save()
+  if (!secrets.sender) return
+  // Each website sign-in can only be renewed by whoever holds it, so the sender is given one of its own. If that
+  // doesn't work the website is still connected and Settings goes on saying what the sender needs.
+  const own = await connectWebsite(details).catch(() => null)
+  if (own) await giveWebsiteSignIn(own).catch(() => signOutWebsite(own))
 }
 
 /** Checks the user's n8n address and API key work, and keeps them (encrypted). */
@@ -337,29 +342,6 @@ export async function disconnect(id: ConnectionId): Promise<void> {
   if (website) await signOutWebsite(website)
 }
 
-/** Where each platform's posts are handed over. */
-const POSTING_TO: Partial<Record<ConnectionId, string>> = {
-  linkedin: 'https://api.linkedin.com',
-  facebook: 'https://graph.facebook.com',
-  instagram: 'https://graph.facebook.com'
-}
-
-/**
- * Makes sure the platform can be reached before a timed post is handed over. A computer that has just woken
- * up often has no connection yet. This way it's certain that nothing went out and it's safe to try again.
- * Threads checks for itself.
- */
-async function checkOnline(id: ConnectionId): Promise<void> {
-  const address = id === 'website' ? secrets.website?.backendUrl : POSTING_TO[id]
-  if (!address) return
-  try {
-    // Any answer will do, even a refusal.
-    await fetch(address, { method: 'HEAD' })
-  } catch {
-    throw new NothingSentError(`Couldn't reach ${new URL(address).host}, so nothing was sent. Check your internet connection.`)
-  }
-}
-
 /** True when an approved item can go straight out through a connected account. */
 export function canDeliver(approval: Approval): boolean {
   return readyToDeliver(approval, deliveryRoute(approval, connectionStatuses()))
@@ -374,49 +356,38 @@ export async function deliver(
   taskTitle: string,
   notes = '',
   media?: MediaFile
-): Promise<{ detail: string; link?: string; note?: string }> {
-  const route = deliveryRoute(approval, connectionStatuses())
-  // The user approved a timed post for one account. If another has been connected since, it isn't theirs to post to.
-  if (approval.sendAs && route && route.account !== approval.sendAs) {
-    throw new Error(
-      `You approved this for ${accountName(route.id, approval.sendAs)}, but ${accountName(route.id, route.account)} is connected now, so it wasn't posted.`
-    )
-  }
-  if (approval.sendAt !== undefined && route) await checkOnline(route.id)
-  // A file the user attached must go out with the post or not at all: never post the words without it.
-  if (media && route) {
-    const problem = mediaProblem(route.id, media)
-    if (problem) throw new Error(problem)
-  }
-  const withIt = media ? ` with your ${media.kind === 'video' ? 'video' : 'picture'}` : ''
-  if (route?.id === 'gmail' && secrets.gmail) {
+): Promise<Sent> {
+  if (deliveryTarget(approval) === 'gmail') {
+    if (!secrets.gmail) throw new Error('The account this would go out through is no longer connected.')
     await sendGmail(secrets.gmail, approval.destination, parseEmailDraft(approval.content, taskTitle))
     return { detail: `Sent from ${secrets.gmail.email}` }
   }
-  if (route?.id === 'linkedin' && secrets.linkedin) {
-    const link = await postToLinkedIn(secrets.linkedin, approval.content, fetch, Date.now, media)
-    return { detail: `Posted on LinkedIn as ${secrets.linkedin.name}${withIt}`, ...(link ? { link } : {}) }
+  return sendPost(approval, secrets, { title: taskTitle, notes, media, freshWebsite })
+}
+
+/** The sender in the user's Cloudflare account, if they've set one up. */
+export const senderAccount = (): SenderAccount | null => secrets.sender ?? null
+
+export async function saveSenderAccount(sender: SenderAccount | null): Promise<void> {
+  const { sender: _old, ...rest } = secrets
+  secrets = sender ? { ...rest, sender } : rest
+  await save()
+}
+
+/**
+ * The sign-in the sender needs to post on one platform, with nothing in it that posting doesn't need. Null when
+ * the account isn't connected. The website isn't included: its sign-ins can't be shared, so the sender has its own.
+ */
+export function signInFor(id: PostingId): unknown {
+  const noKeys = { clientId: '', clientSecret: '' }
+  if (id === 'linkedin') return secrets.linkedin ? { ...secrets.linkedin, ...noKeys } : null
+  if (id === 'facebook') {
+    const page = secrets.facebook && selectedPage(secrets.facebook)
+    return page ? { ...noKeys, pages: [page], pageId: page.id } : null
   }
-  if (route?.id === 'facebook' && secrets.facebook) {
-    const link = await postToFacebookPage(secrets.facebook, approval.content, fetch, media)
-    return { detail: `Posted on Facebook as ${route.account}${withIt}`, ...(link ? { link } : {}) }
+  if (id === 'instagram') {
+    const profile = secrets.instagram && selectedProfile(secrets.instagram)
+    return profile ? { ...noKeys, profiles: [profile], profileId: profile.id } : null
   }
-  if (route?.id === 'instagram' && secrets.instagram) {
-    const link = await postToInstagram(secrets.instagram, approval.content, approval.imageUrl ?? '')
-    return { detail: `Posted on Instagram as @${route.account}`, ...(link ? { link } : {}) }
-  }
-  if (route?.id === 'threads' && secrets.threads) {
-    const link = await postToThreads(secrets.threads, { text: approval.content, imageUrl: approval.imageUrl, ...approval.threads })
-    return { detail: `Posted on Threads as @${route.account}`, ...(link ? { link } : {}) }
-  }
-  if (route?.id === 'website' && secrets.website) {
-    const account = await freshWebsite()
-    const result = await publishBlogPost(account, parseBlogDraft(approval.content, taskTitle), notes, { draftOnly: approval.draftOnly })
-    if (result.state === 'published') return { detail: `Published on ${route.account}`, ...(result.link ? { link: result.link } : {}) }
-    const why = result.issues?.length ? `Your site wouldn't publish it yet: ${result.issues.join('; ')}. ` : ''
-    return { detail: `Saved as a draft on ${route.account}`, note: `${why}Open your site's admin to check it and publish it.` }
-  }
-  if (secrets.linkedin && deliveryTarget(approval) === 'linkedin') throw new Error(LINKEDIN_EXPIRED)
-  if (secrets.threads && deliveryTarget(approval) === 'threads') throw new Error(THREADS_EXPIRED)
-  throw new Error('The account this would go out through is no longer connected.')
+  return id === 'threads' ? (secrets.threads ?? null) : null
 }

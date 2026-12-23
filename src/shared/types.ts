@@ -1,4 +1,6 @@
 import type { MusicChoice, MusicId, RecordShape } from './recording'
+import type { SenderStatus } from './sender'
+
 export type AgentId = string
 
 export type AgentActivity =
@@ -139,6 +141,11 @@ export interface Approval {
   batch?: { id: string; name: string }
   /** When an approved post goes out by itself. Missing for anything that goes out the moment it's approved. */
   sendAt?: number
+  /**
+   * Set while the sender in the user's Cloudflare account has a timed post, so it's never sent from here too.
+   * `going` means it's been handed over but the sender hasn't said it arrived.
+   */
+  held?: 'going' | 'held'
   /** The account the user approved a timed post for. It won't go out through any other. */
   sendAs?: string
   /** What goes with a Threads post besides its words and picture. */
@@ -460,6 +467,8 @@ export interface AppSnapshot {
   /** Folders on this computer that agents may read. */
   folders: SharedFolder[]
   connections: ConnectionStatus[]
+  /** What sends timed posts while the computer is off. Null until the user has set it up. */
+  sender: SenderStatus | null
   settings: Settings
 }
 
@@ -516,7 +525,7 @@ export interface OfficeApi {
   /** Approves or turns down every post of a batch that's still waiting. Approved ones go out by themselves at their times. */
   decideBatch(batchId: string, approve: boolean): Promise<{ ok: boolean; error?: string }>
   /** Stops an approved post that hasn't gone out yet, or puts aside one that missed its time or failed. */
-  cancelScheduled(id: string): Promise<void>
+  cancelScheduled(id: string): Promise<{ ok: boolean; error?: string }>
   /** Sets the link to the picture on a post with a set time that hasn't gone out. An empty link takes it off. */
   setPictureLink(id: string, url: string): Promise<{ ok: boolean; error?: string }>
   /**
@@ -531,7 +540,7 @@ export interface OfficeApi {
    * Resolves with null when they closed the file picker without choosing.
    */
   attachMedia(approvalId: string): Promise<{ ok: boolean; error?: string } | null>
-  removeMedia(approvalId: string): Promise<void>
+  removeMedia(approvalId: string): Promise<{ ok: boolean; error?: string }>
   /** The attached picture as a data: address to show, or null for a video or when there isn't one. */
   mediaPreview(approvalId: string): Promise<string | null>
   /** Makes the agent's picture, already turned into a PNG by the window, the file that goes out with the post. */
@@ -561,6 +570,15 @@ export interface OfficeApi {
   githubRepos(): Promise<{ ok: boolean; repos: { id: string; description: string; private: boolean }[]; error?: string }>
   /** Signs in to the user's website as its admin, so approved blog posts can be put on it. */
   connectWebsite(details: WebsiteDetails): Promise<{ ok: boolean; error?: string }>
+  /**
+   * Puts the sender in the user's own Cloudflare account, or brings the one there up to date. The token is used
+   * once and not kept. `taken` means another copy of the app set one up there: ask before passing `replace`.
+   */
+  setUpSender(token: string, replace: boolean): Promise<{ ok: boolean; error?: string; taken?: boolean }>
+  /** Empties the sender and brings its posts back to this computer. `gone` is for one the user has deleted themselves. */
+  stopSender(gone: boolean): Promise<{ ok: boolean; error?: string }>
+  /** Asks the sender how its posts are getting on. */
+  checkSender(): Promise<void>
   /** Signs in again with the keys already saved, for sign-ins that run out. */
   reconnect(id: ConnectionId): Promise<{ ok: boolean; error?: string }>
   disconnect(id: ConnectionId): Promise<void>

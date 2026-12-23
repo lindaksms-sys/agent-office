@@ -9,7 +9,7 @@ This page says what the app keeps, where, and what it sends to the services you 
 Everything the app keeps is in its own data folder on your computer (Settings, **Your data**, **Open the folder**):
 
 - Your tasks, the agents' work, approvals, leads, memory notes, routines and settings, in `office.json`, with an earlier copy in `office.backup.json`.
-- Your Anthropic API key and the keys and sign-ins for accounts you connect, each encrypted with your operating system's keychain. They only open on your computer, for your user.
+- Your Anthropic API key and the keys and sign-ins for accounts you connect, each encrypted with your operating system's keychain. They only open on your computer, for your user. The one exception is a sender you choose to set up, described below.
 - A copy of any picture or video you attach to a post, until the post has gone out or been turned down.
 
 Deleting that folder removes all of it.
@@ -27,6 +27,8 @@ Only what's needed to do the work you ask for, and only to the services below. Y
 - Your website: the blog post you approved.
 
 Signing in to Gmail, LinkedIn and Meta happens in your own browser, with keys you registered yourself. For Threads you paste an access token you made on your own Meta app. For your website you type your site's admin email and password into the app. It sends them to your own site to sign in and doesn't keep the password.
+
+**Your Cloudflare account, if you set up a sender.** The sender is a small program in your own Cloudflare account that sends approved batch posts while your computer is off. The app gives it those posts, their pictures and videos, the title and notes of a blog post's task and the sign-ins for the platforms they're for. The sign-ins are encrypted with a key that only your app and your sender have. Once a post is out the app removes it from there the next time it's open and a platform's sign-in goes too once no post needs it. The sender's own sign-in to your website stays until you disconnect your website. The sender only contacts the platforms above. The Cloudflare token you paste to set it up is used once and isn't kept. The makers of Agent Office have no access to any of it.
 
 **Your n8n, if you connect it.** The app reads your n8n with the API key you give it, only when an agent looks something up: the list of workflows (names, the apps they use, their descriptions and sticky notes) and how many times a workflow ran. That goes to Claude with the task. It never reads your saved logins in n8n or what a run carried, such as your customers' messages, and it never changes anything in n8n.
 
@@ -46,6 +48,7 @@ The lead generation agent collects details that businesses have published about 
 
 - From your computer: delete tasks, leads and notes in the app, or delete the data folder.
 - From Anthropic: delete sessions, agents and schedules named "Agent Office" in the Anthropic Console. Deleting a routine in the app removes its schedule there too.
+- From your sender on Cloudflare: press **Switch it off** in Settings, which deletes everything it holds, then delete the empty `agent-office-sender` Worker in Cloudflare.
 - From connected accounts: press **Disconnect** in Settings, and remove the app from that service's own list of connected apps.
 
 ## Changes

@@ -3,6 +3,7 @@ import { getAgent } from '@shared/agents'
 import { accountName, describeTime, lacksPicture, type Platform, platformOf, PLATFORMS } from '@shared/batches'
 import { hasExpired, isPictureLink } from '@shared/delivery'
 import { takesMedia } from '@shared/media'
+import { staysHere } from '@shared/sender'
 import type { Approval, ConnectionStatus } from '@shared/types'
 import { EMPTY_CONNECTIONS, useOffice } from '../store'
 import { BlogFacts, MediaRow, prepareDesign, Wording } from './Approvals'
@@ -94,6 +95,10 @@ function TimedPost({ post, onEditing, now }: { post: Approval; onEditing?: (id: 
   const site = useOffice((s) => s.snap?.connections.find((c) => c.id === 'website' && c.connected)?.account)
   const [editing, setEditing] = useState(false)
   const [linking, setLinking] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const [problem, setProblem] = useState('')
+  const sender = useOffice((s) => s.snap?.sender)
+  const here = sender ? staysHere(post, sender) : ''
   const platform = platformOf(post)
   const by = getAgent(post.agentId)?.name ?? 'the agent'
   const waiting = post.status === 'pending'
@@ -103,17 +108,25 @@ function TimedPost({ post, onEditing, now }: { post: Approval; onEditing?: (id: 
     setLinking(link)
     onEditing?.(post.id, words || link)
   }
-  const remove = () => (waiting ? window.office.decideApproval(post.id, false) : window.office.cancelScheduled(post.id))
+  const remove = async () => {
+    if (waiting) return window.office.decideApproval(post.id, false)
+    setRemoving(true)
+    const result = await window.office.cancelScheduled(post.id)
+    setRemoving(false)
+    setProblem(result.ok ? '' : (result.error ?? "That couldn't be stopped."))
+  }
   return (
     <li className="timed-post">
       <div className="approval-head">
         <strong>{describeTime(post.sendAt ?? 0, now)}</strong>
         <span className="pill">{platform ? PLATFORMS[platform].name : post.channel}</span>
         {past && <span className="warn small">This time has passed, so it won't go out</span>}
-        <button className="ghost right" onClick={remove} disabled={editing || linking}>
+        <button className="ghost right" onClick={remove} disabled={editing || linking || removing}>
           {waiting ? 'Leave out' : "Don't post"}
         </button>
       </div>
+      {problem && <p className="warn small">{problem}</p>}
+      {here && <p className="warn small">Agent Office has to be open for this one. {here}</p>}
       <Wording approval={post} editable editing={editing} setEditing={(on) => change(on, linking)} by={by} />
       {platform === 'website' && site && <BlogFacts approval={post} site={site} />}
       <ThreadsParts approval={post} />
@@ -163,6 +176,7 @@ export function BatchCard({ posts }: { posts: Approval[] }) {
   const [editing, setEditing] = useState<string[]>([])
   const [problem, setProblem] = useState('')
   const [working, setWorking] = useState(false)
+  const sender = useOffice((s) => s.snap?.sender)
   if (posts.length === 0) return null
 
   const now = Date.now()
@@ -203,7 +217,10 @@ export function BatchCard({ posts }: { posts: Approval[] }) {
       {going.length > 0 && (
         <p className="small">
           Goes out between {describeTime(going[0].sendAt!, now)} and {describeTime(going[going.length - 1].sendAt!, now)}.
-          Agent Office has to be open at each time. A post that's more than an hour late is held for you instead.
+          {sender
+            ? ' Your sender on Cloudflare sends them, so your computer can be off.'
+            : ' Agent Office has to be open at each time.'}{' '}
+          A post that's more than an hour late is held for you instead.
         </p>
       )}
       <ol className="timed-posts">
@@ -237,10 +254,12 @@ export function BatchCard({ posts }: { posts: Approval[] }) {
 /** Posts the user has approved that are waiting for their times. */
 export function Schedule({ posts }: { posts: Approval[] }) {
   const [open, setOpen] = useState(false)
+  const sender = useOffice((s) => s.snap?.sender)
   if (posts.length === 0) return null
   const now = Date.now()
   const sorted = inOrder(posts)
   const next = sorted[0]
+  const here = sorted.filter((p) => !p.held).length
   const platform = platformOf(next)
   return (
     <section className="approval schedule">
@@ -253,8 +272,17 @@ export function Schedule({ posts }: { posts: Approval[] }) {
       <p className="small muted">
         Next: {describeTime(next.sendAt!, now)}
         {platform && ` on ${platform === 'website' ? 'your website' : PLATFORMS[platform].name}`}
-        {next.sendAs && ` as ${accountName(platform, next.sendAs)}`}. Keep Agent Office open for these to go out.
+        {next.sendAs && ` as ${accountName(platform, next.sendAs)}`}.{' '}
+        {!sender && 'Keep Agent Office open for these to go out.'}
+        {sender && here === 0 && 'Your sender on Cloudflare has them, so your computer can be off.'}
       </p>
+      {sender && here > 0 && (
+        <p className="small warn">
+          {here === posts.length ? (here === 1 ? "Your sender hasn't got it" : "Your sender hasn't got these") : `Your sender hasn't got ${here} of these`}
+          , so keep Agent Office open for {here === 1 ? 'that one' : 'them'}.
+        </p>
+      )}
+      {sender?.problem && <p className="small warn">{sender.problem}</p>}
       {open && (
         <ol className="timed-posts">
           {sorted.map((p) => (
